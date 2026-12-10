@@ -114,7 +114,10 @@ static bool fg_history_write(Storage* storage, const FgEntry* entry) {
             (unsigned long)entry->frequency,
             (unsigned long)entry->ir_protocol,
             (unsigned long)entry->ir_address,
-            (unsigned long)entry->ir_command,\n            entry->ir_raw_path,\n            (unsigned long)entry->ir_frequency,\n            entry->ir_duty_percent);
+            (unsigned long)entry->ir_command,
+            entry->ir_raw_path,
+            (unsigned long)entry->ir_frequency,
+            entry->ir_duty_percent);
         ok = storage_file_write(file, line, length) == (size_t)length;
     }
     storage_file_close(file);
