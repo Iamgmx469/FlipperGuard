@@ -650,14 +650,17 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                 }
             } else if(entry.kind == FgKindIr && entry.ir_supported) {
                 if(entry.ir_raw_path[0]) {
-                    uint32_t timings[FG_IR_RAW_MAX_TIMINGS];
+                    uint32_t* timings = malloc(
+                        (FG_IR_RAW_MAX_TIMINGS - 1) * sizeof(uint32_t));
                     size_t count = 0;
-                    if(fg_ir_raw_load(app->storage, &entry, timings,
-                                      COUNT_OF(timings) - 1, &count)) {
+                    if(timings && fg_ir_raw_load(
+                           app->storage, &entry, timings,
+                           FG_IR_RAW_MAX_TIMINGS - 1, &count)) {
                         sent = fg_ir_transmit_raw(
                             app, timings, count, entry.ir_frequency,
                             entry.ir_duty_percent);
                     }
+                    free(timings);
                 } else {
                     fg_ir_stop(app);
                     InfraredMessage message = {
