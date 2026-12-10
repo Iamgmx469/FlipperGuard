@@ -259,6 +259,7 @@ static void fg_draw_scanner(Canvas* canvas, const FgModel* model) {
     char text[32];
     char freq[12];
     fg_header(canvas, "Sub-GHz Scan");
+    if(model->subghz_can_send) canvas_draw_str(canvas, 88, 11, "HOLD OK:TX");
     if(!model->radio_ok) {
         canvas_draw_str(canvas, 3, 30, "Radio unavailable");
         fg_warning(canvas, 110, 22, model->tick);
