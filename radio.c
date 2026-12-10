@@ -274,21 +274,26 @@ static bool fg_radio_transmit_saved(
          * an index; never transmit if its protocol/frequency/preset disagree
          * with the actual capture on disk.
          */
-        FuriString* file_protocol = furi_string_alloc();
+        FuriString* file_type = furi_string_alloc();
         FuriString* file_preset = furi_string_alloc();
+        FuriString* file_protocol = furi_string_alloc();
+        uint32_t file_version = 0;
         uint32_t file_frequency = 0;
         bool metadata_ok =
+            flipper_format_read_string(format, "Filetype", file_type) &&
+            strcmp(furi_string_get_cstr(file_type), "Flipper SubGhz Key File") == 0 &&
+            flipper_format_read_uint32(format, "Version", &file_version, 1) &&
+            file_version == 1 &&
             flipper_format_read_uint32(format, "Frequency", &file_frequency, 1) &&
             file_frequency == frequency &&
-            flipper_format_rewind(format) &&
             flipper_format_read_string(format, "Preset", file_preset) &&
             strcmp(furi_string_get_cstr(file_preset), "AM650") == 0 &&
-            flipper_format_rewind(format) &&
             flipper_format_read_string(format, "Protocol", file_protocol) &&
             strcmp(furi_string_get_cstr(file_protocol), protocol) == 0 &&
             flipper_format_rewind(format);
-        furi_string_free(file_preset);
         furi_string_free(file_protocol);
+        furi_string_free(file_preset);
+        furi_string_free(file_type);
 
         transmitter = metadata_ok ?
             subghz_transmitter_alloc_init(radio->environment, protocol) : NULL;
