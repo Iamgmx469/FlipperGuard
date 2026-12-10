@@ -128,7 +128,7 @@ void fg_format_freq(char* out, size_t size, uint32_t hz);
 void fg_history_load(Storage* storage, FgModel* model);
 void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi);
 void fg_history_add_subghz(Storage* storage, FgModel* model, const char* value, int rssi, const char* path, const char* protocol, uint32_t frequency);
-void fg_history_add_ir(Storage* storage, FgModel* model, const char* value, uint32_t protocol, uint32_t address, uint32_t command);
+void fg_history_add_ir(Storage* storage, FgModel* model, const char* value, const char* protocol_name, uint32_t protocol, uint32_t address, uint32_t command);
 /* Persist an unknown IR frame's raw timing data on the SD card. */
 bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count);
 void fg_history_clear(Storage* storage, FgModel* model);
