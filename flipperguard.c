@@ -797,6 +797,7 @@ int32_t flipperguard_app(void* p) {
                 fg_nfc_detected(app, event.protocol);
             } else if(event.type == FgEventNfcRead) {
                 fg_nfc_read(app);
+            }
             if(event.type == FgEventIr && !event.ir.decoded) {
                 free(event.ir.timings);
                 event.ir.timings = NULL;
