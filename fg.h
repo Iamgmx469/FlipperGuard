@@ -50,7 +50,6 @@ typedef struct {
     uint32_t ir_address;
     uint32_t ir_command;
     bool ir_supported;
-    bool tx_in_progress;
 } FgEntry;
 
 typedef struct {
@@ -113,6 +112,7 @@ typedef struct {
     FgEntry history[FG_HISTORY_MAX]; /* [0] is newest */
     uint8_t history_count;
     bool sd_error;
+    bool tx_in_progress;
 
     FgIrInfo ir;
     FgNfcInfo nfc;
