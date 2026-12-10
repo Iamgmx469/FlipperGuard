@@ -401,8 +401,9 @@ static bool fg_radio_transmit_saved(
             flipper_format_read_uint32(format, "Frequency", &file_frequency, 1) &&
             file_frequency == frequency &&
             flipper_format_read_string(format, "Preset", file_preset) &&
-            strcmp(furi_string_get_cstr(file_preset),
-                   "FuriHalSubGhzPresetOok650Async") == 0 &&
+            (strcmp(furi_string_get_cstr(file_preset),
+                    "FuriHalSubGhzPresetOok650Async") == 0 ||
+             (!is_raw && strcmp(furi_string_get_cstr(file_preset), "AM650") == 0)) &&
             flipper_format_read_string(format, "Protocol", file_protocol) &&
             strcmp(furi_string_get_cstr(file_protocol), protocol) == 0;
         furi_string_free(file_protocol);
