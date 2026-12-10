@@ -52,7 +52,7 @@ static void fg_history_parse(FgModel* model, char* line) {
     if(count > 12) entry.ir_duty_percent = (uint8_t)strtoul(fields[12], NULL, 10);
 
     entry.ir_supported = entry.kind == FgKindIr &&
-        ((entry.protocol[0] != 0 && entry.ir_protocol != 0) ||
+        ((entry.protocol[0] != 0 && strcmp(entry.protocol, "RAW") != 0) ||
          (entry.ir_raw_path[0] && entry.ir_frequency >= 10000 &&
           entry.ir_duty_percent > 0 && entry.ir_duty_percent <= 100));
     entry.tx_supported = entry.kind == FgKindSubGhz &&
