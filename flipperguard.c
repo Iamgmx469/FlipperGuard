@@ -290,7 +290,14 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
             sizeof(ir->line2));
     }
     ir->count++;
-    fg_history_add(app->storage, &app->model, FgKindIr, value, 0);
+    if(event->ir.decoded) {
+        const InfraredMessage* message = &event->ir.message;
+        fg_history_add_ir(
+            app->storage, &app->model, value, infrared_get_protocol_name(message->protocol),
+            (uint32_t)message->protocol, message->address, message->command);
+    } else {
+        fg_history_add(app->storage, &app->model, FgKindIr, value, 0);
+    }
     fg_blink(app, ir->warning);
 }
 
@@ -579,9 +586,28 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
     case FgScreenHistoryDetail:
         if(key == InputKeyOk) {
             const FgEntry* entry = &model->history[model->history_index];
-            bool sent = fg_radio_transmit_entry(app->radio, entry);
+            bool sent = false;
+            if(entry->kind == FgKindSubGhz) {
+                sent = fg_radio_transmit_entry(app->radio, entry);
+                if(!sent && entry->tx_supported) fg_blink(app, true);
+            } else if(entry->kind == FgKindIr && entry->ir_supported) {
+                fg_ir_stop(app);
+                InfraredMessage message = {
+                    .protocol = (InfraredProtocol)entry->ir_protocol,
+                    .address = entry->ir_address,
+                    .command = entry->ir_command,
+                };
+                InfraredWorker* tx = infrared_worker_alloc();
+                infrared_worker_set_decoded_signal(tx, &message);
+                infrared_worker_tx_set_get_signal_callback(
+                    tx, infrared_worker_tx_get_signal_steady_callback, NULL);
+                infrared_worker_tx_start(tx);
+                furi_delay_ms(250);
+                infrared_worker_tx_stop(tx);
+                infrared_worker_free(tx);
+                sent = true;
+            }
             if(sent) fg_blink(app, false);
-            else if(entry->tx_supported) fg_blink(app, true);
         }
         break;
     case FgScreenHistoryClear:
