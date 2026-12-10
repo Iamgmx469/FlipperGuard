@@ -8,6 +8,7 @@
 #include <lib/subghz/subghz_protocol_registry.h>
 #include <lib/subghz/subghz_protocol_registry.h>
 #include <lib/subghz/protocols/base.h>
+#include <lib/subghz/transmitter.h>
 #include <lib/flipper_format/flipper_format.h>
 #include <lib/toolbox/level_duration.h>
 #include <lib/toolbox/stream/stream.h>
@@ -35,6 +36,8 @@ struct FgRadio {
     uint8_t last_saved_hash;
     uint32_t last_saved_tick;
     uint32_t save_index;
+    char last_saved_path[96];
+    char last_saved_protocol[32];
 };
 
 const uint32_t fg_frequencies[FG_FREQ_COUNT] = {
@@ -100,6 +103,8 @@ static bool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDecoderBase* deco
     furi_string_free(description);
 
     if(saved) {
+        strlcpy(radio->last_saved_path, path, sizeof(radio->last_saved_path));
+        strlcpy(radio->last_saved_protocol, decoder->protocol->name, sizeof(radio->last_saved_protocol));
         radio->save_index++;
         radio->last_saved_frequency = radio->current_frequency;
         radio->last_saved_hash = hash;
@@ -221,4 +226,59 @@ bool fg_radio_external_connected(FgRadio* radio) {
     bool connected = device && subghz_devices_is_connect(device);
     if(!was_on) furi_hal_power_disable_otg();
     return connected;
+}
+
+bool fg_radio_can_transmit_last(FgRadio* radio) {
+    return radio->active && radio->last_saved_path[0] &&
+           strcmp(radio->last_saved_protocol, "Princeton") == 0 &&
+           subghz_devices_is_frequency_valid(radio->device, radio->last_saved_frequency) &&
+           furi_hal_subghz_is_tx_allowed(radio->last_saved_frequency);
+}
+
+/* A deliberate long press is required. Only the fixed-code Princeton encoder
+ * is enabled; dynamic/rolling protocols and raw captures are never transmitted. */
+bool fg_radio_transmit_last(FgRadio* radio) {
+    if(!fg_radio_can_transmit_last(radio)) return false;
+    if(radio->rx_active) {
+        subghz_devices_stop_async_rx(radio->device);
+        radio->rx_active = false;
+    }
+
+    FlipperFormat* format = flipper_format_file_alloc(radio->storage);
+    bool opened = flipper_format_file_open_existing(format, radio->last_saved_path);
+    SubGhzTransmitter* transmitter = NULL;
+    bool sent = false;
+
+    if(opened) {
+        transmitter = subghz_transmitter_alloc_init(radio->environment, "Princeton");
+        bool decoded = transmitter &&
+            subghz_transmitter_deserialize(transmitter, format) == SubGhzProtocolStatusOk;
+        if(decoded && fg_radio_can_transmit_last(radio)) {
+            subghz_devices_idle(radio->device);
+            subghz_devices_load_preset(radio->device, FuriHalSubGhzPresetOok650Async, NULL);
+            uint32_t frequency =
+                subghz_devices_set_frequency(radio->device, radio->last_saved_frequency);
+            if(frequency == radio->last_saved_frequency &&
+               furi_hal_subghz_is_tx_allowed(frequency)) {
+                furi_hal_power_suppress_charge_enter();
+                if(subghz_devices_start_async_tx(
+                       radio->device, subghz_transmitter_yield, transmitter)) {
+                    uint32_t started = furi_get_tick();
+                    while(!subghz_devices_is_async_complete_tx(radio->device) &&
+                          furi_get_tick() - started < furi_ms_to_ticks(5000)) {
+                        furi_delay_ms(10);
+                    }
+                    sent = subghz_devices_is_async_complete_tx(radio->device);
+                    subghz_devices_stop_async_tx(radio->device);
+                }
+                furi_hal_power_suppress_charge_exit();
+            }
+        }
+    }
+
+    if(transmitter) subghz_transmitter_free(transmitter);
+    if(opened) flipper_format_file_close(format);
+    flipper_format_free(format);
+    subghz_devices_idle(radio->device);
+    return sent;
 }
