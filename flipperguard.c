@@ -656,7 +656,7 @@ static FgApp* fg_app_alloc(void) {
     app->queue = furi_message_queue_alloc(16, sizeof(FgEvent));
     app->notifications = furi_record_open(RECORD_NOTIFICATION);
     app->storage = furi_record_open(RECORD_STORAGE);
-    app->radio = fg_radio_alloc(app->storage, &app->model);
+    app->radio = fg_radio_alloc(app->storage, &app->model, app->mutex);
 
     app->model.threshold = -70;
     app->model.strongest = FG_FREQ_COUNT;
