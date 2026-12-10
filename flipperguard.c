@@ -583,7 +583,7 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
         model->history_index = fg_step(model->history_index, key, model->history_count);
         if(key == InputKeyOk) {
             FgEntry* entry = &model->history[model->history_index];
-            if(entry->kind == FgKindSubGhz && strcmp(entry->protocol, "RAW") == 0) {
+            if(entry->kind == FgKindSubGhz && strncmp(entry->protocol, "RAW", 3) == 0) {
                 fg_history_read_raw_info(app->storage, entry);
             }
             fg_open(app, FgScreenHistoryDetail);
