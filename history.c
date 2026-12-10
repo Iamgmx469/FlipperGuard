@@ -2,6 +2,7 @@
 #include "fg.h"
 #include <stdlib.h>
 #include <string.h>
+#include <lib/flipper_format/flipper_format.h>
 
 #define FG_LOG_PATH     APP_DATA_PATH("history.csv")
 #define FG_LOG_OLD_PATH APP_DATA_PATH("history_old.csv")
@@ -238,6 +239,32 @@ bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count) {
 
     storage_file_close(file);
     storage_file_free(file);
+    return ok;
+}
+
+
+bool fg_history_read_raw_info(Storage* storage, FgEntry* entry) {
+    if(!entry || entry->kind != FgKindSubGhz ||
+       strcmp(entry->protocol, "RAW") != 0 || !entry->signal_path[0]) return false;
+
+    const char* count_text = strrchr(entry->value, ' ');
+    if(count_text) entry->raw_count = (uint16_t)strtoul(count_text + 1, NULL, 10);
+
+    FlipperFormat* format = flipper_format_file_alloc(storage);
+    bool opened = flipper_format_file_open_existing(format, entry->signal_path);
+    bool ok = false;
+    if(opened) {
+        uint32_t count = 0;
+        if(flipper_format_get_value_count(format, "RAW_Data", &count) && count) {
+            uint16_t preview_count = count > COUNT_OF(entry->raw_preview) ?
+                COUNT_OF(entry->raw_preview) : (uint16_t)count;
+            ok = flipper_format_read_int32(
+                format, "RAW_Data", entry->raw_preview, preview_count);
+            if(ok) entry->raw_preview_count = preview_count;
+        }
+        flipper_format_file_close(format);
+    }
+    flipper_format_free(format);
     return ok;
 }
 
