@@ -480,7 +480,10 @@ static bool fg_radio_transmit_saved(
             subghz_devices_load_preset(
                 radio->device, FuriHalSubGhzPresetOok650Async, NULL);
             uint32_t actual = subghz_devices_set_frequency(radio->device, frequency);
-            if(actual == frequency && furi_hal_subghz_is_tx_allowed(actual)) {
+            /* CC1101 frequency synthesizer quantizes in ~397 Hz steps; exact equality
+             * rejects ordinary requested frequencies and silently prevents TX. */
+            uint32_t frequency_error = actual > frequency ? actual - frequency : frequency - actual;
+            if(actual && frequency_error <= 1000U && furi_hal_subghz_is_tx_allowed(actual)) {
                 furi_hal_power_suppress_charge_enter();
                 if(subghz_devices_set_tx(radio->device)) {
                     bool tx_started = is_raw ?
