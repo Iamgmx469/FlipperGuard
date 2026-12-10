@@ -10,6 +10,7 @@
 #define FG_FREQ_COUNT   16
 #define FG_HISTORY_MAX  48
 #define FG_VALUE_LEN    28
+#define FG_IR_RAW_MAX_TIMINGS 1024U
 #define FG_RSSI_FLOOR   (-100)
 #define FG_HOLD_MS      8000
 
