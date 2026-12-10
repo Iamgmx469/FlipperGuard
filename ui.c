@@ -366,29 +366,39 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
     char text[32];
     const FgEntry* entry = &model->history[model->history_index];
     fg_header(canvas, kinds[entry->kind]);
-    canvas_draw_str(canvas, 3, 23, entry->time);
-    canvas_draw_str(canvas, 3, 35, entry->value);
+    canvas_draw_str(canvas, 3, 22, entry->time);
+    canvas_draw_str(canvas, 3, 33, entry->value);
     if(entry->kind == FgKindSubGhz) {
         if(entry->protocol[0]) {
             char frequency[12];
             fg_format_freq(frequency, sizeof(frequency), entry->frequency);
-            snprintf(text, sizeof(text), "%.10s %sMHz", entry->protocol, frequency);
-            canvas_draw_str(canvas, 3, 47, text);
+            if(strcmp(entry->protocol, "RAW") == 0) {
+                snprintf(text, sizeof(text), "RAW %sMHz %up", frequency, entry->raw_count);
+            } else {
+                snprintf(text, sizeof(text), "%.10s %sMHz", entry->protocol, frequency);
+            }
+            canvas_draw_str(canvas, 3, 44, text);
         } else {
-            canvas_draw_str(canvas, 3, 47, "Legacy capture");
+            canvas_draw_str(canvas, 3, 44, "Legacy capture");
         }
-        canvas_draw_str(canvas, 3, 62,
-                        entry->tx_supported ? "OK: Transmit" : "TX unavailable");
+        if(strcmp(entry->protocol, "RAW") == 0 && entry->raw_preview_count) {
+            int length = snprintf(text, sizeof(text), "%+ld %+ld %+ld",
+                (long)entry->raw_preview[0],
+                (long)(entry->raw_preview_count > 1 ? entry->raw_preview[1] : 0),
+                (long)(entry->raw_preview_count > 2 ? entry->raw_preview[2] : 0));
+            if(length > 0) canvas_draw_str(canvas, 3, 55, text);
+        } else if(entry->rssi) {
+            snprintf(text, sizeof(text), "%d dBm", entry->rssi);
+            canvas_draw_str(canvas, 3, 55, text);
+        }
+        canvas_draw_str(canvas, 3, 63,
+                        entry->tx_supported ? "OK: Replay" : "TX unavailable");
     } else if(entry->kind == FgKindIr) {
-        canvas_draw_str(canvas, 3, 47, entry->protocol);
-        canvas_draw_str(canvas, 3, 62,
+        canvas_draw_str(canvas, 3, 44, entry->protocol);
+        canvas_draw_str(canvas, 3, 63,
                         entry->ir_supported ? "OK: Transmit" : "Capture only");
     } else {
-        canvas_draw_str(canvas, 3, 62, "NFC: read only");
-    }
-    if(entry->rssi) {
-        snprintf(text, sizeof(text), "%d dBm", entry->rssi);
-        canvas_draw_str(canvas, 85, 47, text);
+        canvas_draw_str(canvas, 3, 63, "NFC: read only");
     }
 }
 
