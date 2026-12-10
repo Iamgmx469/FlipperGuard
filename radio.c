@@ -269,7 +269,29 @@ static bool fg_radio_transmit_saved(
     bool sent = false;
 
     if(opened) {
-        transmitter = subghz_transmitter_alloc_init(radio->environment, "Princeton");
+        /*
+         * Treat the saved .sub file as authoritative. History metadata is only
+         * an index; never transmit if its protocol/frequency/preset disagree
+         * with the actual capture on disk.
+         */
+        FuriString* file_protocol = furi_string_alloc();
+        FuriString* file_preset = furi_string_alloc();
+        uint32_t file_frequency = 0;
+        bool metadata_ok =
+            flipper_format_read_uint32(format, "Frequency", &file_frequency, 1) &&
+            file_frequency == frequency &&
+            flipper_format_rewind(format) &&
+            flipper_format_read_string(format, "Preset", file_preset) &&
+            strcmp(furi_string_get_cstr(file_preset), "AM650") == 0 &&
+            flipper_format_rewind(format) &&
+            flipper_format_read_string(format, "Protocol", file_protocol) &&
+            strcmp(furi_string_get_cstr(file_protocol), protocol) == 0 &&
+            flipper_format_rewind(format);
+        furi_string_free(file_preset);
+        furi_string_free(file_protocol);
+
+        transmitter = metadata_ok ?
+            subghz_transmitter_alloc_init(radio->environment, protocol) : NULL;
         bool decoded = transmitter &&
             subghz_transmitter_deserialize(transmitter, format) == SubGhzProtocolStatusOk;
         if(decoded && furi_hal_subghz_is_tx_allowed(frequency)) {
