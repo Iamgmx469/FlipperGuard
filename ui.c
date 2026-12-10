@@ -396,7 +396,14 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
             (strcmp(entry->protocol, "RAW_LOCKED") == 0 ? "Dynamic: replay blocked" :
              (entry->tx_supported ? "OK: Replay" : "TX unavailable")));
     } else if(entry->kind == FgKindIr) {
-        canvas_draw_str(canvas, 3, 44, entry->protocol);
+        if(entry->ir_raw_path[0]) {
+            snprintf(text, sizeof(text), "RAW %lukHz %u%%",
+                (unsigned long)(entry->ir_frequency / 1000U),
+                entry->ir_duty_percent);
+            canvas_draw_str(canvas, 3, 44, text);
+        } else {
+            canvas_draw_str(canvas, 3, 44, entry->protocol);
+        }
         canvas_draw_str(canvas, 3, 63,
                         entry->ir_supported ? "OK: Transmit" : "Capture only");
     } else {
