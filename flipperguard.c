@@ -642,7 +642,7 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                     app->tx_entry = entry;
                     app->tx_thread = furi_thread_alloc();
                     furi_thread_set_name(app->tx_thread, "FG_SubGHz_TX");
-                    furi_thread_set_stack_size(app->tx_thread, 4096);
+                    furi_thread_set_stack_size(app->tx_thread, 8192);
                     furi_thread_set_context(app->tx_thread, app);
                     furi_thread_set_callback(app->tx_thread, fg_subghz_tx_worker);
                     model->tx_in_progress = true;
