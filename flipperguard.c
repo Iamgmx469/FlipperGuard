@@ -167,7 +167,7 @@ static void fg_ir_callback(void* context, InfraredWorkerSignal* signal) {
         size_t count = 0;
         infrared_worker_get_raw_signal(signal, &timings, &count);
         event.ir.timings_count = count;
-        if(count > 0 && count <= FG_IR_RAW_MAX_TIMINGS) {
+        if(timings && count > 0 && count <= FG_IR_RAW_MAX_TIMINGS) {
             event.ir.timings = malloc(count * sizeof(uint32_t));
             if(event.ir.timings) {
                 memcpy(event.ir.timings, timings, count * sizeof(uint32_t));
