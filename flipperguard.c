@@ -54,6 +54,11 @@ typedef struct {
     InfraredWorker* ir;
     uint32_t ir_last_tick;
     char ir_last_value[FG_VALUE_LEN];
+    InfraredMessage ir_last_message;
+    uint32_t ir_last_timings[FG_IR_RAW_MAX_TIMINGS];
+    size_t ir_last_timings_count;
+    bool ir_last_decoded;
+    bool ir_last_valid;
 
     Nfc* nfc;
     NfcScanner* scanner;
@@ -193,8 +198,44 @@ static void fg_ir_stop(FgApp* app) {
     app->ir = NULL;
 }
 
+/* Send the most recently received IR frame once. This is IR-only; Sub-GHz
+ * transmission is deliberately handled by a separate, protocol-aware path. */
+static void fg_ir_transmit_last(FgApp* app) {
+    if(!app->ir_last_valid) return;
+
+    fg_ir_stop(app);
+    InfraredWorker* tx = infrared_worker_alloc();
+    if(app->ir_last_decoded) {
+        infrared_worker_set_decoded_signal(tx, &app->ir_last_message);
+    } else {
+        infrared_worker_set_raw_signal(
+            tx, app->ir_last_timings, app->ir_last_timings_count, 38000, 0.33f);
+    }
+    infrared_worker_tx_set_get_signal_callback(
+        tx, infrared_worker_tx_get_signal_steady_callback, NULL);
+    infrared_worker_tx_start(tx);
+    furi_delay_ms(250);
+    infrared_worker_tx_stop(tx);
+    infrared_worker_free(tx);
+
+    fg_ir_start(app);
+}
+
 static void fg_ir_handle(FgApp* app, const FgEvent* event) {
     FgIrInfo* ir = &app->model.ir;
+    app->ir_last_valid = false;
+    if(event->ir.decoded) {
+        app->ir_last_message = event->ir.message;
+        app->ir_last_decoded = true;
+        app->ir_last_valid = true;
+    } else if(event->ir.timings && event->ir.timings_count > 1 &&
+              event->ir.timings_count <= FG_IR_RAW_MAX_TIMINGS) {
+        memcpy(app->ir_last_timings, event->ir.timings,
+               event->ir.timings_count * sizeof(uint32_t));
+        app->ir_last_timings_count = event->ir.timings_count;
+        app->ir_last_decoded = false;
+        app->ir_last_valid = true;
+    }
     char value[FG_VALUE_LEN];
     if(event->ir.decoded) {
         const InfraredMessage* message = &event->ir.message;
@@ -504,6 +545,7 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
         }
         break;
     case FgScreenIr:
+        if(key == InputKeyOk) fg_ir_transmit_last(app);
         if(key == InputKeyRight) {
             fg_ir_stop(app);
             fg_show_tip(app, 1);
