@@ -119,6 +119,55 @@ void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* v
     model->sd_error = !fg_history_write(storage, &entry);
 }
 
+
+/*
+ * Keep full unknown IR timing sequences separately from the compact history row.
+ * The append-only text format is intentionally simple to inspect and recover.
+ */
+bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count) {
+    if(!timings || count == 0 || count > MAX_TIMINGS_AMOUNT) return false;
+
+    File* file = storage_file_alloc(storage);
+    bool ok = storage_file_open(file, APP_DATA_PATH("ir_raw.txt"), FSAM_WRITE, FSOM_OPEN_APPEND);
+    if(!ok) {
+        storage_file_free(file);
+        return false;
+    }
+
+    DateTime now;
+    furi_hal_rtc_get_datetime(&now);
+    char header[80];
+    int header_length = snprintf(
+        header,
+        sizeof(header),
+        "\nIRRAW v1 %04u-%02u-%02u %02u:%02u:%02u count=%zu\n",
+        now.year % 10000U,
+        now.month % 100U,
+        now.day % 100U,
+        now.hour % 100U,
+        now.minute % 100U,
+        now.second % 100U,
+        count);
+    ok = header_length > 0 && (size_t)header_length < sizeof(header) &&
+         storage_file_write(file, header, (size_t)header_length) == (size_t)header_length;
+
+    for(size_t i = 0; ok && i < count; i++) {
+        char token[16];
+        int token_length = snprintf(token, sizeof(token), "%s%lu", i ? " " : "", timings[i]);
+        ok = token_length > 0 && (size_t)token_length < sizeof(token) &&
+             storage_file_write(file, token, (size_t)token_length) == (size_t)token_length;
+    }
+
+    if(ok) {
+        const char newline = '\n';
+        ok = storage_file_write(file, &newline, sizeof(newline)) == sizeof(newline);
+    }
+
+    storage_file_close(file);
+    storage_file_free(file);
+    return ok;
+}
+
 void fg_history_clear(Storage* storage, FgModel* model) {
     storage_common_remove(storage, FG_LOG_PATH);
     storage_common_remove(storage, FG_LOG_OLD_PATH);
