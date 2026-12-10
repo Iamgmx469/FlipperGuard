@@ -205,12 +205,15 @@ static void fg_ir_transmit_last(FgApp* app) {
 
     fg_ir_stop(app);
     InfraredWorker* tx = infrared_worker_alloc();
-    if(app->ir_last_decoded) {
-        infrared_worker_set_decoded_signal(tx, &app->ir_last_message);
-    } else {
-        infrared_worker_set_raw_signal(
-            tx, app->ir_last_timings, app->ir_last_timings_count, 38000, 0.33f);
+    /* Only decoded frames carry a verified protocol representation here.
+     * Raw timing capture does not retain carrier-frequency/duty metadata, so
+     * do not guess those values for transmission. */
+    if(!app->ir_last_decoded) {
+        infrared_worker_free(tx);
+        fg_ir_start(app);
+        return;
     }
+    infrared_worker_set_decoded_signal(tx, &app->ir_last_message);
     infrared_worker_tx_set_get_signal_callback(
         tx, infrared_worker_tx_get_signal_steady_callback, NULL);
     infrared_worker_tx_start(tx);
@@ -234,7 +237,9 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
                event->ir.timings_count * sizeof(uint32_t));
         app->ir_last_timings_count = event->ir.timings_count;
         app->ir_last_decoded = false;
-        app->ir_last_valid = true;
+        /* Raw receive timings are saved for inspection, but cannot be
+         * transmitted safely until carrier metadata is captured as well. */
+        app->ir_last_valid = false;
     }
     ir->can_send = app->ir_last_valid;
     char value[FG_VALUE_LEN];
