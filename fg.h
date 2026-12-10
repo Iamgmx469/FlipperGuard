@@ -43,6 +43,9 @@ typedef struct {
     char protocol[24];
     uint32_t frequency;
     bool tx_supported;
+    uint16_t raw_count;
+    int32_t raw_preview[3];
+    uint8_t raw_preview_count;
     uint32_t ir_protocol;
     uint32_t ir_address;
     uint32_t ir_command;
@@ -126,6 +129,7 @@ void fg_format_freq(char* out, size_t size, uint32_t hz);
 
 /* history.c */
 void fg_history_load(Storage* storage, FgModel* model);
+bool fg_history_read_raw_info(Storage* storage, FgEntry* entry);
 void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi);
 void fg_history_add_subghz(Storage* storage, FgModel* model, const char* value, int rssi, const char* path, const char* protocol, uint32_t frequency);
 void fg_history_add_ir(Storage* storage, FgModel* model, const char* value, const char* protocol_name, uint32_t protocol, uint32_t address, uint32_t command);
