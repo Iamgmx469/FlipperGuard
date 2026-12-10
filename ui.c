@@ -372,7 +372,7 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
         if(entry->protocol[0]) {
             char frequency[12];
             fg_format_freq(frequency, sizeof(frequency), entry->frequency);
-            if(strcmp(entry->protocol, "RAW") == 0) {
+            if(strncmp(entry->protocol, "RAW", 3) == 0) {
                 snprintf(text, sizeof(text), "RAW %sMHz %up", frequency, entry->raw_count);
             } else {
                 snprintf(text, sizeof(text), "%.10s %sMHz", entry->protocol, frequency);
@@ -381,7 +381,7 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
         } else {
             canvas_draw_str(canvas, 3, 44, "Legacy capture");
         }
-        if(strcmp(entry->protocol, "RAW") == 0 && entry->raw_preview_count) {
+        if(strncmp(entry->protocol, "RAW", 3) == 0 && entry->raw_preview_count) {
             int length = snprintf(text, sizeof(text), "%+ld %+ld %+ld",
                 (long)entry->raw_preview[0],
                 (long)(entry->raw_preview_count > 1 ? entry->raw_preview[1] : 0),
@@ -392,7 +392,8 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
             canvas_draw_str(canvas, 3, 55, text);
         }
         canvas_draw_str(canvas, 3, 63,
-                        entry->tx_supported ? "OK: Replay" : "TX unavailable");
+            strcmp(entry->protocol, "RAW_LOCKED") == 0 ? "Dynamic: replay blocked" :
+            (entry->tx_supported ? "OK: Replay" : "TX unavailable"));
     } else if(entry->kind == FgKindIr) {
         canvas_draw_str(canvas, 3, 44, entry->protocol);
         canvas_draw_str(canvas, 3, 63,
