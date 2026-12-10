@@ -42,7 +42,7 @@ struct FgRadio {
     FgRadioRxContext rx;
     uint32_t current_frequency;
     uint32_t last_saved_frequency;
-    uint8_t last_saved_hash;
+    uint32_t last_saved_hash;
     uint32_t last_saved_tick;
     uint32_t save_index;
     char last_saved_path[96];
@@ -98,10 +98,10 @@ static void fg_radio_raw_append(FgRadio* radio, LevelDuration item) {
 static bool fg_radio_save_raw(FgRadio* radio, int rssi) {
     if(rssi < FG_RAW_MIN_RSSI || radio->rx.raw_overflow ||
        radio->rx.raw_count < FG_RAW_MIN_SAMPLES) return false;
-    uint8_t hash = 0;
+    uint32_t hash = 2166136261U;
     for(uint16_t i = 0; i < radio->rx.raw_count; i++) {
         uint32_t value = (uint32_t)radio->rx.raw_data[i];
-        hash = (uint8_t)((hash * 33U) ^ value ^ (value >> 8) ^ (value >> 16));
+        hash = (hash ^ value) * 16777619U;
     }
     uint32_t now = furi_get_tick();
     if(radio->last_saved_frequency == radio->current_frequency &&
