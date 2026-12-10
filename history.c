@@ -245,7 +245,8 @@ bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count) {
 
 bool fg_history_read_raw_info(Storage* storage, FgEntry* entry) {
     if(!entry || entry->kind != FgKindSubGhz ||
-       strcmp(entry->protocol, "RAW") != 0 || !entry->signal_path[0]) return false;
+       (strcmp(entry->protocol, "RAW") != 0 &&
+        strcmp(entry->protocol, "RAW_LOCKED") != 0) || !entry->signal_path[0]) return false;
 
     const char* count_text = strrchr(entry->value, ' ');
     if(count_text) entry->raw_count = (uint16_t)strtoul(count_text + 1, NULL, 10);
