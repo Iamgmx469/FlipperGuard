@@ -141,7 +141,7 @@ static bool fg_radio_save_raw(FgRadio* radio, int rssi) {
         char value[FG_VALUE_LEN];
         char frequency_text[12];
         fg_format_freq(frequency_text, sizeof(frequency_text), frequency);
-        snprintf(value, sizeof(value), "RAW %s MHz", frequency_text);
+        snprintf(value, sizeof(value), "RAW %s %up", frequency_text, radio->rx.raw_count);
         radio->save_index++;
         radio->last_saved_frequency = frequency;
         radio->last_saved_hash = hash;
