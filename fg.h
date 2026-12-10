@@ -135,7 +135,7 @@ void fg_history_clear(Storage* storage, FgModel* model);
 
 /* radio.c */
 typedef struct FgRadio FgRadio;
-FgRadio* fg_radio_alloc(Storage* storage, FgModel* model);
+FgRadio* fg_radio_alloc(Storage* storage, FgModel* model, FuriMutex* mutex);
 void fg_radio_free(FgRadio* radio);
 bool fg_radio_start(FgRadio* radio);
 void fg_radio_stop(FgRadio* radio);
