@@ -203,7 +203,7 @@ static void fg_ir_stop(FgApp* app) {
 /* Send one captured IR frame. Raw captures use the explicit receiver profile. */
 static bool fg_ir_transmit_raw(
     FgApp* app, const uint32_t* timings, size_t count, uint32_t frequency,
-    uint8_t duty_percent) {
+    uint8_t duty_percent, bool resume_rx) {
     if(!timings || count < 2 || count >= FG_IR_RAW_MAX_TIMINGS ||
        frequency < 10000 || duty_percent == 0 || duty_percent > 100) return false;
     fg_ir_stop(app);
@@ -219,7 +219,7 @@ static bool fg_ir_transmit_raw(
     furi_delay_ms(wait_ms);
     infrared_worker_tx_stop(tx);
     infrared_worker_free(tx);
-    fg_ir_start(app);
+    if(resume_rx) fg_ir_start(app);
     return true;
 }
 
@@ -228,7 +228,7 @@ static void fg_ir_transmit_last(FgApp* app) {
     if(!app->ir_last_decoded) {
         fg_ir_transmit_raw(
             app, app->ir_last_timings, app->ir_last_timings_count,
-            app->ir_last_frequency, app->ir_last_duty_percent);
+            app->ir_last_frequency, app->ir_last_duty_percent, true);
         return;
     }
 
@@ -658,7 +658,7 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                            FG_IR_RAW_MAX_TIMINGS - 1, &count)) {
                         sent = fg_ir_transmit_raw(
                             app, timings, count, entry.ir_frequency,
-                            entry.ir_duty_percent);
+                            entry.ir_duty_percent, false);
                     }
                     free(timings);
                 } else {
@@ -676,7 +676,6 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                     furi_delay_ms(250);
                     infrared_worker_tx_stop(tx);
                     infrared_worker_free(tx);
-                    fg_ir_start(app);
                     sent = true;
                 }
             }
