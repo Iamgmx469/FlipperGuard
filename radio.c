@@ -31,6 +31,41 @@ typedef struct {
     bool dynamic_detected;
 } FgRadioRxContext;
 
+typedef struct {
+    const int32_t* samples;
+    uint16_t count;
+    uint16_t index;
+} FgRawTxContext;
+
+/* Called by the CC1101 DMA refill path: keep this ISR callback allocation-,
+ * storage-, logging- and blocking-free. */
+static LevelDuration fg_radio_raw_tx_yield(void* context) {
+    FgRawTxContext* raw = context;
+    if(raw->index >= raw->count) return level_duration_reset();
+    int32_t sample = raw->samples[raw->index++];
+    uint32_t duration = sample < 0 ? (uint32_t)(-(int64_t)sample) : (uint32_t)sample;
+    if(!duration) return level_duration_reset();
+    return level_duration_make(sample > 0, duration);
+}
+
+/* RAW_Data may be split over multiple lines in older FlipperGuard captures. */
+static bool fg_radio_raw_load(
+    FlipperFormat* format, int32_t* samples, uint16_t capacity, uint16_t* loaded) {
+    *loaded = 0;
+    Stream* stream = flipper_format_get_raw_stream(format);
+    if(!flipper_format_rewind(format)) return false;
+    while(*loaded < capacity && !stream_eof(stream)) {
+        uint32_t line_count = 0;
+        if(!flipper_format_get_value_count(format, "RAW_Data", &line_count)) break;
+        if(!line_count || line_count > (uint32_t)(capacity - *loaded)) return false;
+        if(!flipper_format_read_int32(
+               format, "RAW_Data", samples + *loaded, (uint16_t)line_count)) return false;
+        *loaded += (uint16_t)line_count;
+        if(!stream_eof(stream) && !stream_seek(stream, 1, StreamOffsetFromCurrent)) return false;
+    }
+    return *loaded >= FG_RAW_MIN_SAMPLES;
+}
+
 struct FgRadio {
     const SubGhzDevice* device;
     bool active;
@@ -382,9 +417,11 @@ static bool fg_radio_transmit_saved(
         radio->rx_active = false;
     }
     FlipperFormat* format = flipper_format_file_alloc(radio->storage);
-    FlipperFormat* raw_format = is_raw ? flipper_format_string_alloc() : NULL;
     bool opened = flipper_format_file_open_existing(format, path);
     SubGhzTransmitter* transmitter = NULL;
+    int32_t* raw_samples = is_raw ? malloc(sizeof(int32_t) * FG_RAW_MAX_SAMPLES) : NULL;
+    uint16_t raw_count = 0;
+    FgRawTxContext raw_tx = {.samples = raw_samples, .count = 0, .index = 0};
     bool sent = false;
     if(opened) {
         FuriString* file_type = furi_string_alloc();
@@ -409,13 +446,11 @@ static bool fg_radio_transmit_saved(
         furi_string_free(file_protocol);
         furi_string_free(file_preset);
         furi_string_free(file_type);
+
         if(metadata_ok && is_raw) {
-            subghz_protocol_raw_gen_fff_data(
-                raw_format, path, subghz_devices_get_name(radio->device));
-            transmitter = subghz_transmitter_alloc_init(radio->environment, "RAW");
-            metadata_ok = transmitter &&
-                subghz_transmitter_deserialize(transmitter, raw_format) ==
-                    SubGhzProtocolStatusOk;
+            metadata_ok = raw_samples &&
+                fg_radio_raw_load(format, raw_samples, FG_RAW_MAX_SAMPLES, &raw_count);
+            raw_tx.count = raw_count;
         } else if(metadata_ok && is_key) {
             metadata_ok = flipper_format_rewind(format);
             transmitter = metadata_ok ?
@@ -424,8 +459,10 @@ static bool fg_radio_transmit_saved(
                 subghz_transmitter_deserialize(transmitter, format) ==
                     SubGhzProtocolStatusOk;
         }
-        if(metadata_ok && transmitter && furi_hal_subghz_is_tx_allowed(frequency)) {
-            /* Match the firmware's complete TX lifecycle, including radio reset. */
+
+        if(metadata_ok && (is_raw || transmitter) &&
+           furi_hal_subghz_is_tx_allowed(frequency)) {
+            /* Captures currently store the matching OOK650 preset. */
             subghz_devices_reset(radio->device);
             subghz_devices_load_preset(
                 radio->device, FuriHalSubGhzPresetOok650Async, NULL);
@@ -433,8 +470,11 @@ static bool fg_radio_transmit_saved(
             if(actual == frequency && furi_hal_subghz_is_tx_allowed(actual)) {
                 furi_hal_power_suppress_charge_enter();
                 if(subghz_devices_set_tx(radio->device)) {
-                    bool tx_started = subghz_devices_start_async_tx(
-                        radio->device, subghz_transmitter_yield, transmitter);
+                    bool tx_started = is_raw ?
+                        subghz_devices_start_async_tx(
+                            radio->device, fg_radio_raw_tx_yield, &raw_tx) :
+                        subghz_devices_start_async_tx(
+                            radio->device, subghz_transmitter_yield, transmitter);
                     if(tx_started) {
                         uint32_t waited_ms = 0;
                         while(!subghz_devices_is_async_complete_tx(radio->device) &&
@@ -445,16 +485,16 @@ static bool fg_radio_transmit_saved(
                         sent = subghz_devices_is_async_complete_tx(radio->device);
                         subghz_devices_stop_async_tx(radio->device);
                     }
-                    subghz_transmitter_stop(transmitter);
+                    if(transmitter) subghz_transmitter_stop(transmitter);
                 }
                 furi_hal_power_suppress_charge_exit();
             }
         }
     }
     if(transmitter) subghz_transmitter_free(transmitter);
+    if(raw_samples) free(raw_samples);
     if(opened) flipper_format_file_close(format);
     flipper_format_free(format);
-    if(raw_format) flipper_format_free(raw_format);
     subghz_devices_idle(radio->device);
     if(!was_active) fg_radio_stop(radio);
     return sent;
