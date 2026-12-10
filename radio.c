@@ -28,6 +28,7 @@ struct FgRadio {
     bool active;
     bool rx_active;
     Storage* storage;
+    FgModel* model;
     SubGhzEnvironment* environment;
     SubGhzReceiver* receiver;
     FgRadioRxContext rx;
@@ -109,6 +110,13 @@ static bool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDecoderBase* deco
         radio->last_saved_frequency = radio->current_frequency;
         radio->last_saved_hash = hash;
         radio->last_saved_tick = now;
+        char value[FG_VALUE_LEN];
+        char frequency[12];
+        fg_format_freq(frequency, sizeof(frequency), radio->current_frequency);
+        snprintf(value, sizeof(value), "%.10s %s MHz", decoder->protocol->name, frequency);
+        fg_history_add_subghz(
+            radio->storage, radio->model, value, 0, path,
+            decoder->protocol->name, radio->current_frequency);
     } else if(opened) {
         storage_common_remove(radio->storage, path);
     }
@@ -124,11 +132,12 @@ static void fg_radio_decoded_callback(
     subghz_receiver_reset(receiver);
 }
 
-FgRadio* fg_radio_alloc(Storage* storage) {
+FgRadio* fg_radio_alloc(Storage* storage, FgModel* model) {
     FgRadio* radio = malloc(sizeof(FgRadio));
     furi_check(radio);
     memset(radio, 0, sizeof(FgRadio));
     radio->storage = storage;
+    radio->model = model;
     radio->rx.stream = furi_stream_buffer_alloc(
         sizeof(LevelDuration) * 1024, sizeof(LevelDuration));
     radio->environment = subghz_environment_alloc();
@@ -237,15 +246,21 @@ bool fg_radio_can_transmit_last(FgRadio* radio) {
 
 /* A deliberate long press is required. Only the fixed-code Princeton encoder
  * is enabled; dynamic/rolling protocols and raw captures are never transmitted. */
-bool fg_radio_transmit_last(FgRadio* radio) {
-    if(!fg_radio_can_transmit_last(radio)) return false;
+static bool fg_radio_transmit_saved(
+    FgRadio* radio, const char* path, const char* protocol, uint32_t frequency) {
+    if(!path || !path[0] || strcmp(protocol, "Princeton") != 0 ||
+       !subghz_devices_is_frequency_valid(radio->device, frequency) ||
+       !furi_hal_subghz_is_tx_allowed(frequency)) return false;
+
+    bool was_active = radio->active;
+    if(!was_active && !fg_radio_start(radio)) return false;
     if(radio->rx_active) {
         subghz_devices_stop_async_rx(radio->device);
         radio->rx_active = false;
     }
 
     FlipperFormat* format = flipper_format_file_alloc(radio->storage);
-    bool opened = flipper_format_file_open_existing(format, radio->last_saved_path);
+    bool opened = flipper_format_file_open_existing(format, path);
     SubGhzTransmitter* transmitter = NULL;
     bool sent = false;
 
@@ -253,13 +268,11 @@ bool fg_radio_transmit_last(FgRadio* radio) {
         transmitter = subghz_transmitter_alloc_init(radio->environment, "Princeton");
         bool decoded = transmitter &&
             subghz_transmitter_deserialize(transmitter, format) == SubGhzProtocolStatusOk;
-        if(decoded && fg_radio_can_transmit_last(radio)) {
+        if(decoded && furi_hal_subghz_is_tx_allowed(frequency)) {
             subghz_devices_idle(radio->device);
             subghz_devices_load_preset(radio->device, FuriHalSubGhzPresetOok650Async, NULL);
-            uint32_t frequency =
-                subghz_devices_set_frequency(radio->device, radio->last_saved_frequency);
-            if(frequency == radio->last_saved_frequency &&
-               furi_hal_subghz_is_tx_allowed(frequency)) {
+            uint32_t actual = subghz_devices_set_frequency(radio->device, frequency);
+            if(actual == frequency && furi_hal_subghz_is_tx_allowed(actual)) {
                 furi_hal_power_suppress_charge_enter();
                 if(subghz_devices_start_async_tx(
                        radio->device, subghz_transmitter_yield, transmitter)) {
@@ -280,5 +293,19 @@ bool fg_radio_transmit_last(FgRadio* radio) {
     if(opened) flipper_format_file_close(format);
     flipper_format_free(format);
     subghz_devices_idle(radio->device);
+    if(!was_active) fg_radio_stop(radio);
     return sent;
+}
+
+bool fg_radio_transmit_last(FgRadio* radio) {
+    if(!fg_radio_can_transmit_last(radio)) return false;
+    return fg_radio_transmit_saved(
+        radio, radio->last_saved_path, radio->last_saved_protocol,
+        radio->last_saved_frequency);
+}
+
+bool fg_radio_transmit_entry(FgRadio* radio, const FgEntry* entry) {
+    if(!entry || entry->kind != FgKindSubGhz || !entry->tx_supported) return false;
+    return fg_radio_transmit_saved(
+        radio, entry->signal_path, entry->protocol, entry->frequency);
 }
