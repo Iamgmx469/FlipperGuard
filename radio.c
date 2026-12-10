@@ -360,8 +360,8 @@ bool fg_radio_external_connected(FgRadio* radio) {
 
 bool fg_radio_can_transmit_last(FgRadio* radio) {
     return radio->active && radio->last_saved_path[0] &&
-           (strcmp(radio->last_saved_protocol, "Princeton") == 0 ||
-            strcmp(radio->last_saved_protocol, "RAW") == 0) &&
+           radio->last_saved_protocol[0] &&
+           strcmp(radio->last_saved_protocol, "RAW_LOCKED") != 0 &&
            subghz_devices_is_frequency_valid(radio->device, radio->last_saved_frequency) &&
            furi_hal_subghz_is_tx_allowed(radio->last_saved_frequency);
 }
@@ -371,8 +371,8 @@ bool fg_radio_can_transmit_last(FgRadio* radio) {
 static bool fg_radio_transmit_saved(
     FgRadio* radio, const char* path, const char* protocol, uint32_t frequency) {
     bool is_raw = protocol && strcmp(protocol, "RAW") == 0;
-    bool is_princeton = protocol && strcmp(protocol, "Princeton") == 0;
-    if(!path || !path[0] || (!is_raw && !is_princeton) ||
+    bool is_key = protocol && protocol[0] && strcmp(protocol, "RAW_LOCKED") != 0 && !is_raw;
+    if(!path || !path[0] || (!is_raw && !is_key) ||
        !subghz_devices_is_frequency_valid(radio->device, frequency) ||
        !furi_hal_subghz_is_tx_allowed(frequency)) return false;
     bool was_active = radio->active;
@@ -415,42 +415,38 @@ static bool fg_radio_transmit_saved(
             metadata_ok = transmitter &&
                 subghz_transmitter_deserialize(transmitter, raw_format) ==
                     SubGhzProtocolStatusOk;
-        } else if(metadata_ok && is_princeton) {
+        } else if(metadata_ok && is_key) {
             metadata_ok = flipper_format_rewind(format);
             transmitter = metadata_ok ?
-                subghz_transmitter_alloc_init(radio->environment, "Princeton") : NULL;
+                subghz_transmitter_alloc_init(radio->environment, protocol) : NULL;
             metadata_ok = transmitter &&
                 subghz_transmitter_deserialize(transmitter, format) ==
                     SubGhzProtocolStatusOk;
         }
         if(metadata_ok && transmitter && furi_hal_subghz_is_tx_allowed(frequency)) {
-            subghz_devices_idle(radio->device);
+            /* Match the firmware's complete TX lifecycle, including radio reset. */
+            subghz_devices_reset(radio->device);
             subghz_devices_load_preset(
                 radio->device, FuriHalSubGhzPresetOok650Async, NULL);
             uint32_t actual = subghz_devices_set_frequency(radio->device, frequency);
             if(actual == frequency && furi_hal_subghz_is_tx_allowed(actual)) {
-                /*
-                 * Match the firmware's normal Sub-GHz TX sequence:
-                 * load preset, tune, explicitly enter TX mode, then start
-                 * the asynchronous encoder. start_async_tx() only starts
-                 * the edge generator; it does not call set_tx() for us.
-                 */
+                furi_hal_power_suppress_charge_enter();
                 if(subghz_devices_set_tx(radio->device)) {
-                    furi_hal_power_suppress_charge_enter();
                     bool tx_started = subghz_devices_start_async_tx(
                         radio->device, subghz_transmitter_yield, transmitter);
                     if(tx_started) {
-                        uint32_t started = furi_get_tick();
+                        uint32_t waited_ms = 0;
                         while(!subghz_devices_is_async_complete_tx(radio->device) &&
-                              furi_get_tick() - started < furi_ms_to_ticks(15000)) {
-                            furi_delay_ms(10);
+                              waited_ms < 15000U) {
+                            furi_delay_ms(2);
+                            waited_ms += 2;
                         }
                         sent = subghz_devices_is_async_complete_tx(radio->device);
                         subghz_devices_stop_async_tx(radio->device);
-                        subghz_transmitter_stop(transmitter);
                     }
-                    furi_hal_power_suppress_charge_exit();
+                    subghz_transmitter_stop(transmitter);
                 }
+                furi_hal_power_suppress_charge_exit();
             }
         }
     }
