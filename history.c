@@ -23,11 +23,13 @@ static void fg_history_push(FgModel* model, const FgEntry* entry) {
 static void fg_history_parse(FgModel* model, char* line) {
     char* fields[13] = {0};
     size_t count = 0;
-    char* save = NULL;
-    for(char* token = strtok_r(line, ",", &save);
-        token && count < COUNT_OF(fields);
-        token = strtok_r(NULL, ",", &save)) {
-        fields[count++] = token;
+    char* cursor = line;
+    while(cursor && count < COUNT_OF(fields)) {
+        fields[count++] = cursor;
+        char* comma = strchr(cursor, ',');
+        if(!comma) break;
+        *comma = '\0';
+        cursor = comma + 1;
     }
     if(count < 4) return;
 
