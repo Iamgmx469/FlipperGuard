@@ -125,7 +125,7 @@ void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* v
  * The append-only text format is intentionally simple to inspect and recover.
  */
 bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count) {
-    if(!timings || count == 0 || count > MAX_TIMINGS_AMOUNT) return false;
+    if(!timings || count == 0 || count > FG_IR_RAW_MAX_TIMINGS) return false;
 
     File* file = storage_file_alloc(storage);
     bool ok = storage_file_open(file, APP_DATA_PATH("ir_raw.txt"), FSAM_WRITE, FSOM_OPEN_APPEND);
