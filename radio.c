@@ -5,7 +5,7 @@
 #include <lib/subghz/receiver.h>
 #include <lib/subghz/environment.h>
 #include <lib/subghz/subghz_protocol_registry.h>
-#include <lib/subghz/protocols/protocol_items.h>
+#include <lib/subghz/protocol_items.h>
 #include <lib/subghz/protocols/base.h>
 #include <lib/flipper_format/flipper_format.h>
 #include <lib/toolbox/level_duration.h>
