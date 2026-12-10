@@ -1,4 +1,4 @@
-name: Build FAP
+name: Build FAP # Keep CI aligned with the latest branch head
 
 on:
   push:
