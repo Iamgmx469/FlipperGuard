@@ -71,6 +71,7 @@ typedef struct {
     char protocol[20];
     char line1[28];
     char line2[28];
+    bool can_send;
 } FgIrInfo;
 
 #define FG_DIAG_LINES 14
