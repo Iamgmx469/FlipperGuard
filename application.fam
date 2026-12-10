@@ -1,0 +1,12 @@
+App(
+    appid="flipperguard",
+    name="FlipperGuard",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="flipperguard_app",
+    requires=["gui", "notification", "storage"],
+    stack_size=4 * 1024,
+    fap_category="Tools",
+    fap_icon="icon.png",
+    fap_version="1.0",
+    fap_description="Receive-only wireless security dashboard: radar, Sub-GHz, IR, NFC",
+)

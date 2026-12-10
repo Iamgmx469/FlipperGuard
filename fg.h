@@ -1,0 +1,132 @@
+#pragma once
+
+#include <furi.h>
+#include <furi_hal.h>
+#include <gui/gui.h>
+#include <input/input.h>
+#include <notification/notification_messages.h>
+#include <storage/storage.h>
+
+#define FG_FREQ_COUNT   16
+#define FG_HISTORY_MAX  48
+#define FG_VALUE_LEN    28
+#define FG_RSSI_FLOOR   (-100)
+#define FG_HOLD_MS      8000
+
+typedef enum {
+    FgScreenMenu,
+    FgScreenRadar,
+    FgScreenScanner,
+    FgScreenIr,
+    FgScreenNfc,
+    FgScreenHistory,
+    FgScreenHistoryDetail,
+    FgScreenHistoryClear,
+    FgScreenDiag,
+    FgScreenTips,
+    FgScreenTipText,
+} FgScreen;
+
+typedef enum {
+    FgKindSubGhz,
+    FgKindIr,
+    FgKindNfc,
+} FgKind;
+
+typedef struct {
+    char time[20]; /* YYYY-MM-DD HH:MM:SS */
+    uint8_t kind;
+    int16_t rssi; /* 0 = not applicable */
+    char value[FG_VALUE_LEN];
+} FgEntry;
+
+typedef struct {
+    int16_t rssi; /* last sweep */
+    int16_t peak; /* since reset */
+    int16_t hit_rssi; /* last detection above threshold */
+    uint32_t hit_tick; /* 0 = never */
+    uint32_t log_tick;
+    bool valid;
+} FgChannel;
+
+typedef enum {
+    FgNfcScanning,
+    FgNfcReading,
+    FgNfcDone,
+    FgNfcFailed,
+} FgNfcState;
+
+typedef struct {
+    FgNfcState state;
+    char type[28];
+    char uid[32];
+    char extra[28];
+    bool warning;
+} FgNfcInfo;
+
+typedef struct {
+    uint32_t count;
+    bool warning;
+    char protocol[20];
+    char line1[28];
+    char line2[28];
+} FgIrInfo;
+
+#define FG_DIAG_LINES 14
+
+typedef struct {
+    char text[FG_DIAG_LINES][28];
+    bool warn[FG_DIAG_LINES];
+    uint8_t count;
+} FgDiag;
+
+/* Everything the screen needs. Guarded by the app mutex. */
+typedef struct {
+    FgScreen screen;
+    uint8_t menu_index;
+    uint8_t scroll;
+    uint8_t history_index;
+    uint8_t tip_index;
+    uint32_t tick;
+
+    FgChannel channel[FG_FREQ_COUNT];
+    uint8_t sweep_angle; /* 0..63, 64 steps per turn */
+    uint8_t strongest; /* channel index, or FG_FREQ_COUNT if none yet */
+    int16_t threshold;
+    bool radio_ok;
+
+    FgEntry history[FG_HISTORY_MAX]; /* [0] is newest */
+    uint8_t history_count;
+    bool sd_error;
+
+    FgIrInfo ir;
+    FgNfcInfo nfc;
+    FgDiag diag;
+} FgModel;
+
+extern const uint32_t fg_frequencies[FG_FREQ_COUNT];
+
+/* ui.c */
+void fg_draw(Canvas* canvas, const FgModel* model);
+uint8_t fg_menu_count(void);
+uint8_t fg_tip_count(void);
+uint8_t fg_tip_lines(uint8_t tip);
+void fg_format_freq(char* out, size_t size, uint32_t hz);
+
+/* history.c */
+void fg_history_load(Storage* storage, FgModel* model);
+void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi);
+void fg_history_clear(Storage* storage, FgModel* model);
+
+/* radio.c */
+typedef struct FgRadio FgRadio;
+FgRadio* fg_radio_alloc(void);
+void fg_radio_free(FgRadio* radio);
+bool fg_radio_start(FgRadio* radio);
+void fg_radio_stop(FgRadio* radio);
+bool fg_radio_valid(FgRadio* radio, uint32_t frequency);
+int fg_radio_measure(FgRadio* radio, uint32_t frequency);
+bool fg_radio_external_connected(FgRadio* radio);
+
+/* diag.c */
+void fg_diag_run(FgDiag* diag, Storage* storage, FgRadio* radio);
