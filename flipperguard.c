@@ -63,6 +63,8 @@ typedef struct {
     size_t ir_last_timings_count;
     bool ir_last_decoded;
     bool ir_last_valid;
+    uint32_t ir_last_frequency;
+    uint8_t ir_last_duty_percent;
 
     Nfc* nfc;
     NfcScanner* scanner;
@@ -198,21 +200,40 @@ static void fg_ir_stop(FgApp* app) {
     app->ir = NULL;
 }
 
-/* Send the most recently received IR frame once. This is IR-only; Sub-GHz
- * transmission is deliberately handled by a separate, protocol-aware path. */
+/* Send one captured IR frame. Raw captures use the explicit receiver profile. */
+static bool fg_ir_transmit_raw(
+    FgApp* app, const uint32_t* timings, size_t count, uint32_t frequency,
+    uint8_t duty_percent) {
+    if(!timings || count < 2 || count >= FG_IR_RAW_MAX_TIMINGS ||
+       frequency < 10000 || duty_percent == 0 || duty_percent > 100) return false;
+    fg_ir_stop(app);
+    InfraredWorker* tx = infrared_worker_alloc();
+    infrared_worker_set_raw_signal(
+        tx, timings, count, frequency, (float)duty_percent / 100.0f);
+    infrared_worker_tx_set_get_signal_callback(
+        tx, infrared_worker_tx_get_signal_steady_callback, NULL);
+    infrared_worker_tx_start(tx);
+    uint64_t duration_us = 0;
+    for(size_t i = 0; i < count; i++) duration_us += timings[i];
+    uint32_t wait_ms = (uint32_t)CLAMP((duration_us / 1000U) + 60U, 250U, 2000U);
+    furi_delay_ms(wait_ms);
+    infrared_worker_tx_stop(tx);
+    infrared_worker_free(tx);
+    fg_ir_start(app);
+    return true;
+}
+
 static void fg_ir_transmit_last(FgApp* app) {
     if(!app->ir_last_valid) return;
+    if(!app->ir_last_decoded) {
+        fg_ir_transmit_raw(
+            app, app->ir_last_timings, app->ir_last_timings_count,
+            app->ir_last_frequency, app->ir_last_duty_percent);
+        return;
+    }
 
     fg_ir_stop(app);
     InfraredWorker* tx = infrared_worker_alloc();
-    /* Only decoded frames carry a verified protocol representation here.
-     * Raw timing capture does not retain carrier-frequency/duty metadata, so
-     * do not guess those values for transmission. */
-    if(!app->ir_last_decoded) {
-        infrared_worker_free(tx);
-        fg_ir_start(app);
-        return;
-    }
     infrared_worker_set_decoded_signal(tx, &app->ir_last_message);
     infrared_worker_tx_set_get_signal_callback(
         tx, infrared_worker_tx_get_signal_steady_callback, NULL);
@@ -220,7 +241,6 @@ static void fg_ir_transmit_last(FgApp* app) {
     furi_delay_ms(250);
     infrared_worker_tx_stop(tx);
     infrared_worker_free(tx);
-
     fg_ir_start(app);
 }
 
@@ -237,9 +257,11 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
                event->ir.timings_count * sizeof(uint32_t));
         app->ir_last_timings_count = event->ir.timings_count;
         app->ir_last_decoded = false;
-        /* Raw receive timings are saved for inspection, but cannot be
-         * transmitted safely until carrier metadata is captured as well. */
-        app->ir_last_valid = false;
+        /* The Flipper demodulating receiver does not expose the source carrier.
+         * Store and replay using its explicit nominal 38 kHz / 33% profile. */
+        app->ir_last_frequency = 38000;
+        app->ir_last_duty_percent = 33;
+        app->ir_last_valid = true;
     }
     ir->can_send = app->ir_last_valid;
     char value[FG_VALUE_LEN];
@@ -285,12 +307,16 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
     app->ir_last_tick = now;
     if(repeat) return;
     strlcpy(app->ir_last_value, value, sizeof(app->ir_last_value));
+    char raw_path[96] = {0};
+    bool raw_saved = false;
     if(!event->ir.decoded) {
-        bool saved = fg_ir_raw_save(app->storage, event->ir.timings, event->ir.timings_count);
+        raw_saved = event->ir.timings &&
+            fg_ir_raw_save(app->storage, event->ir.timings, event->ir.timings_count,
+                           raw_path, sizeof(raw_path));
         strlcpy(
             ir->line2,
-            saved ? "Raw data saved to SD" :
-                    (event->ir.timings ? "RAW save failed" : "RAW buffer unavailable"),
+            raw_saved ? "Raw data saved to SD" :
+                (event->ir.timings ? "RAW save failed" : "RAW buffer unavailable"),
             sizeof(ir->line2));
     }
     ir->count++;
@@ -299,6 +325,8 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
         fg_history_add_ir(
             app->storage, &app->model, value, infrared_get_protocol_name(message->protocol),
             (uint32_t)message->protocol, message->address, message->command);
+    } else if(raw_saved) {
+        fg_history_add_ir_raw(app->storage, &app->model, value, raw_path, 38000, 33);
     } else {
         fg_history_add(app->storage, &app->model, FgKindIr, value, 0);
     }
@@ -621,21 +649,33 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                     furi_thread_start(app->tx_thread);
                 }
             } else if(entry.kind == FgKindIr && entry.ir_supported) {
-                fg_ir_stop(app);
-                InfraredMessage message = {
-                    .protocol = (InfraredProtocol)entry.ir_protocol,
-                    .address = entry.ir_address,
-                    .command = entry.ir_command,
-                };
-                InfraredWorker* tx = infrared_worker_alloc();
-                infrared_worker_set_decoded_signal(tx, &message);
-                infrared_worker_tx_set_get_signal_callback(
-                    tx, infrared_worker_tx_get_signal_steady_callback, NULL);
-                infrared_worker_tx_start(tx);
-                furi_delay_ms(250);
-                infrared_worker_tx_stop(tx);
-                infrared_worker_free(tx);
-                sent = true;
+                if(entry.ir_raw_path[0]) {
+                    uint32_t timings[FG_IR_RAW_MAX_TIMINGS];
+                    size_t count = 0;
+                    if(fg_ir_raw_load(app->storage, &entry, timings,
+                                      COUNT_OF(timings) - 1, &count)) {
+                        sent = fg_ir_transmit_raw(
+                            app, timings, count, entry.ir_frequency,
+                            entry.ir_duty_percent);
+                    }
+                } else {
+                    fg_ir_stop(app);
+                    InfraredMessage message = {
+                        .protocol = (InfraredProtocol)entry.ir_protocol,
+                        .address = entry.ir_address,
+                        .command = entry.ir_command,
+                    };
+                    InfraredWorker* tx = infrared_worker_alloc();
+                    infrared_worker_set_decoded_signal(tx, &message);
+                    infrared_worker_tx_set_get_signal_callback(
+                        tx, infrared_worker_tx_get_signal_steady_callback, NULL);
+                    infrared_worker_tx_start(tx);
+                    furi_delay_ms(250);
+                    infrared_worker_tx_stop(tx);
+                    infrared_worker_free(tx);
+                    fg_ir_start(app);
+                    sent = true;
+                }
             }
             if(sent) fg_blink(app, false);
         }
