@@ -28,6 +28,7 @@ typedef struct {
     int32_t raw_data[FG_RAW_MAX_SAMPLES];
     uint16_t raw_count;
     bool raw_overflow;
+    bool dynamic_detected;
 } FgRadioRxContext;
 
 struct FgRadio {
@@ -148,10 +149,11 @@ static bool fg_radio_save_raw(FgRadio* radio, int rssi) {
         radio->last_saved_hash = hash;
         radio->last_saved_tick = now;
         strlcpy(radio->last_saved_path, path, sizeof(radio->last_saved_path));
-        strlcpy(radio->last_saved_protocol, "RAW", sizeof(radio->last_saved_protocol));
+        const char* history_protocol = radio->rx.dynamic_detected ? "RAW_LOCKED" : "RAW";
+        strlcpy(radio->last_saved_protocol, history_protocol, sizeof(radio->last_saved_protocol));
         furi_mutex_acquire(radio->mutex, FuriWaitForever);
         fg_history_add_subghz(
-            radio->storage, radio->model, value, rssi, path, "RAW", frequency);
+            radio->storage, radio->model, value, rssi, path, history_protocol, frequency);
         furi_mutex_release(radio->mutex);
     } else if(opened) {
         storage_common_remove(radio->storage, path);
@@ -229,7 +231,12 @@ static void fg_radio_decoded_callback(
     SubGhzProtocolDecoderBase* decoder,
     void* context) {
     FgRadio* radio = context;
-    fg_radio_save_static(radio, decoder);
+    if(subghz_protocol_decoder_base_get_type(decoder) != SubGhzProtocolTypeStatic) {
+        /* Preserve dynamic-code captures for study, but never enable replay. */
+        radio->rx.dynamic_detected = true;
+    } else {
+        fg_radio_save_static(radio, decoder);
+    }
     subghz_receiver_reset(receiver);
 }
 
@@ -305,6 +312,7 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
     radio->rx.overrun = false;
     radio->rx.raw_count = 0;
     radio->rx.raw_overflow = false;
+    radio->rx.dynamic_detected = false;
     subghz_receiver_reset(radio->receiver);
     subghz_devices_start_async_rx(radio->device, fg_radio_rx_callback, &radio->rx);
     radio->rx_active = true;
