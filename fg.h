@@ -115,6 +115,8 @@ void fg_format_freq(char* out, size_t size, uint32_t hz);
 
 /* history.c */
 void fg_history_load(Storage* storage, FgModel* model);
+void fg_history_record(FgModel* model, FgKind kind, const char* value, int rssi);
+bool fg_history_write(Storage* storage, const FgEntry* entry);
 void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi);
 void fg_history_clear(Storage* storage, FgModel* model);
 

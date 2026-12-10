@@ -13,6 +13,7 @@
 #include <nfc/protocols/felica/felica_poller.h>
 
 #define FG_TICK_MS         40
+#define FG_QUEUE_SIZE      16
 #define FG_RELOG_MS        3000
 #define FG_IR_RELOG_MS     1000
 #define FG_NFC_TIMEOUT_MS  3000
@@ -112,7 +113,8 @@ static void fg_radio_sweep(FgApp* app) {
                       FG_RSSI_FLOOR;
     }
 
-    bool detected = false;
+    uint8_t log_index = FG_FREQ_COUNT; /* strongest detection due for logging */
+    FgEntry entry;
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     uint32_t now = furi_get_tick();
     for(uint8_t i = 0; i < FG_FREQ_COUNT; i++) {
@@ -129,18 +131,29 @@ static void fg_radio_sweep(FgApp* app) {
            rssi[i] >= model->channel[best].hit_rssi) {
             model->strongest = i;
         }
-        if(!channel->log_tick || now - channel->log_tick > furi_ms_to_ticks(FG_RELOG_MS)) {
-            char value[FG_VALUE_LEN];
-            char freq[12];
-            fg_format_freq(freq, sizeof(freq), fg_frequencies[i]);
-            snprintf(value, sizeof(value), "%s MHz", freq);
-            fg_history_add(app->storage, model, FgKindSubGhz, value, rssi[i]);
-            channel->log_tick = now;
-            detected = true;
-        }
+        bool due = !channel->log_tick ||
+                   now - channel->log_tick > furi_ms_to_ticks(FG_RELOG_MS);
+        if(due && (log_index >= FG_FREQ_COUNT || rssi[i] > rssi[log_index])) log_index = i;
+    }
+    /* At most one log per sweep: any other signal is picked up by a later sweep */
+    if(log_index < FG_FREQ_COUNT) {
+        char value[FG_VALUE_LEN];
+        char freq[12];
+        fg_format_freq(freq, sizeof(freq), fg_frequencies[log_index]);
+        snprintf(value, sizeof(value), "%s MHz", freq);
+        fg_history_record(model, FgKindSubGhz, value, rssi[log_index]);
+        entry = model->history[0];
+        model->channel[log_index].log_tick = now;
     }
     furi_mutex_release(app->mutex);
-    if(detected) fg_blink(app, false);
+
+    if(log_index >= FG_FREQ_COUNT) return;
+    /* SD writes can be slow, so never hold the lock the screen needs while writing */
+    bool saved = fg_history_write(app->storage, &entry);
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    model->sd_error = !saved;
+    furi_mutex_release(app->mutex);
+    fg_blink(app, false);
 }
 
 static void fg_radio_enter(FgApp* app) {
@@ -532,7 +545,7 @@ static FgApp* fg_app_alloc(void) {
     FgApp* app = malloc(sizeof(FgApp));
     memset(app, 0, sizeof(FgApp));
     app->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
-    app->queue = furi_message_queue_alloc(16, sizeof(FgEvent));
+    app->queue = furi_message_queue_alloc(FG_QUEUE_SIZE, sizeof(FgEvent));
     app->notifications = furi_record_open(RECORD_NOTIFICATION);
     app->storage = furi_record_open(RECORD_STORAGE);
     app->radio = fg_radio_alloc();
@@ -586,7 +599,8 @@ int32_t flipperguard_app(void* p) {
             furi_message_queue_get(app->queue, &event, furi_ms_to_ticks(FG_TICK_MS));
 
         furi_mutex_acquire(app->mutex, FuriWaitForever);
-        if(status == FuriStatusOk) {
+        /* Handle everything waiting, so buttons never queue up behind radio sweeps */
+        for(uint8_t handled = 0; status == FuriStatusOk && handled < FG_QUEUE_SIZE; handled++) {
             if(event.type == FgEventInput) {
                 running = fg_input(app, &event.input);
             } else if(event.type == FgEventIr && app->ir) {
@@ -596,6 +610,8 @@ int32_t flipperguard_app(void* p) {
             } else if(event.type == FgEventNfcRead) {
                 fg_nfc_read(app);
             }
+            if(!running) break;
+            status = furi_message_queue_get(app->queue, &event, 0);
         }
         if(app->poller &&
            furi_get_tick() - app->nfc_started > furi_ms_to_ticks(FG_NFC_TIMEOUT_MS)) {

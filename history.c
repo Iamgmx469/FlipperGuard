@@ -65,7 +65,7 @@ void fg_history_load(Storage* storage, FgModel* model) {
     storage_file_free(file);
 }
 
-static bool fg_history_write(Storage* storage, const FgEntry* entry) {
+bool fg_history_write(Storage* storage, const FgEntry* entry) {
     File* file = storage_file_alloc(storage);
     bool ok = false;
     if(storage_file_open(file, FG_LOG_PATH, FSAM_WRITE, FSOM_OPEN_APPEND)) {
@@ -97,7 +97,7 @@ static bool fg_history_write(Storage* storage, const FgEntry* entry) {
     return ok;
 }
 
-void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi) {
+void fg_history_record(FgModel* model, FgKind kind, const char* value, int rssi) {
     DateTime now;
     furi_hal_rtc_get_datetime(&now);
 
@@ -116,7 +116,11 @@ void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* v
         now.second % 100U);
     strlcpy(entry.value, value, sizeof(entry.value));
     fg_history_push(model, &entry);
-    model->sd_error = !fg_history_write(storage, &entry);
+}
+
+void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi) {
+    fg_history_record(model, kind, value, rssi);
+    model->sd_error = !fg_history_write(storage, &model->history[0]);
 }
 
 void fg_history_clear(Storage* storage, FgModel* model) {
