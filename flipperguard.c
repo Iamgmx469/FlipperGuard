@@ -159,7 +159,7 @@ static void fg_radio_leave(FgApp* app) {
     notification_message(app->notifications, &sequence_display_backlight_enforce_auto);
 }
 
-/* ---------- Infrared (receive only) ---------- */
+/* ---------- Infrared receive and decoded transmission ---------- */
 
 static void fg_ir_callback(void* context, InfraredWorkerSignal* signal) {
     FgApp* app = context;
