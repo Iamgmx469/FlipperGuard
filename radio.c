@@ -18,7 +18,7 @@
 #define FG_CAPTURE_MS 120
 #define FG_RAW_MAX_SAMPLES 2048
 #define FG_RAW_MIN_SAMPLES 24
-#define FG_RAW_MIN_RSSI (-82)
+#define FG_RAW_MIN_RSSI (-95)
 #define FG_EXT_NAME  "cc1101_ext"
 #define FG_SUBGHZ_DIR EXT_PATH("subghz")
 
