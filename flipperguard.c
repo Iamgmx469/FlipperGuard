@@ -591,17 +591,26 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
         break;
     case FgScreenHistoryDetail:
         if(key == InputKeyOk) {
-            const FgEntry* entry = &model->history[model->history_index];
+            FgEntry entry = model->history[model->history_index];
             bool sent = false;
-            if(entry->kind == FgKindSubGhz) {
-                sent = fg_radio_transmit_entry(app->radio, entry);
-                if(!sent && entry->tx_supported) fg_blink(app, true);
-            } else if(entry->kind == FgKindIr && entry->ir_supported) {
+            if(entry.kind == FgKindSubGhz) {
+                if(entry.tx_supported) {
+                    model->tx_in_progress = true;
+                    view_port_update(app->view_port);
+                    /* TX can take several seconds. Let the GUI draw while the
+                     * radio worker runs instead of holding the screen mutex. */
+                    furi_mutex_release(app->mutex);
+                    sent = fg_radio_transmit_entry(app->radio, &entry);
+                    furi_mutex_acquire(app->mutex, FuriWaitForever);
+                    model->tx_in_progress = false;
+                    if(!sent) fg_blink(app, true);
+                }
+            } else if(entry.kind == FgKindIr && entry.ir_supported) {
                 fg_ir_stop(app);
                 InfraredMessage message = {
-                    .protocol = (InfraredProtocol)entry->ir_protocol,
-                    .address = entry->ir_address,
-                    .command = entry->ir_command,
+                    .protocol = (InfraredProtocol)entry.ir_protocol,
+                    .address = entry.ir_address,
+                    .command = entry.ir_command,
                 };
                 InfraredWorker* tx = infrared_worker_alloc();
                 infrared_worker_set_decoded_signal(tx, &message);
