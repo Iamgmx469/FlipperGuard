@@ -153,7 +153,7 @@ bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count) {
 
     for(size_t i = 0; ok && i < count; i++) {
         char token[16];
-        int token_length = snprintf(token, sizeof(token), "%s%lu", i ? " " : "", timings[i]);
+        int token_length = snprintf(token, sizeof(token), "%s%lu", i ? " " : "", (unsigned long)timings[i]);
         ok = token_length > 0 && (size_t)token_length < sizeof(token) &&
              storage_file_write(file, token, (size_t)token_length) == (size_t)token_length;
     }
