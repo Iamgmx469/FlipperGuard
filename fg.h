@@ -96,6 +96,7 @@ typedef struct {
     uint8_t strongest; /* channel index, or FG_FREQ_COUNT if none yet */
     int16_t threshold;
     bool radio_ok;
+    bool subghz_can_send;
 
     FgEntry history[FG_HISTORY_MAX]; /* [0] is newest */
     uint8_t history_count;
@@ -131,6 +132,8 @@ void fg_radio_stop(FgRadio* radio);
 bool fg_radio_valid(FgRadio* radio, uint32_t frequency);
 int fg_radio_measure(FgRadio* radio, uint32_t frequency);
 bool fg_radio_external_connected(FgRadio* radio);
+bool fg_radio_can_transmit_last(FgRadio* radio);
+bool fg_radio_transmit_last(FgRadio* radio);
 
 /* diag.c */
 void fg_diag_run(FgDiag* diag, Storage* storage, FgRadio* radio);
