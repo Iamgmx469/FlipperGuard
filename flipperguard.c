@@ -213,12 +213,21 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
             sizeof(ir->line1),
             "%lu timings captured",
             (unsigned long)event->ir.timings_count);
-        bool saved = fg_ir_raw_save(app->storage, event->ir.timings, event->ir.timings_count);
-        strlcpy(
-            ir->line2,
-            saved ? "Raw data saved to SD" : "RAW save failed",
-            sizeof(ir->line2));
-        snprintf(value, sizeof(value), "RAW %lu timings", (unsigned long)event->ir.timings_count);
+        uint32_t hash = 2166136261U;
+        if(event->ir.timings) {
+            for(size_t i = 0; i < event->ir.timings_count; i++) {
+                hash ^= event->ir.timings[i];
+                hash *= 16777619U;
+            }
+        } else {
+            hash = 0;
+        }
+        snprintf(
+            value,
+            sizeof(value),
+            "RAW %lu %08lX",
+            (unsigned long)event->ir.timings_count,
+            (unsigned long)hash);
     }
     ir->warning = !event->ir.decoded;
 
@@ -229,6 +238,14 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
     app->ir_last_tick = now;
     if(repeat) return;
     strlcpy(app->ir_last_value, value, sizeof(app->ir_last_value));
+    if(!event->ir.decoded) {
+        bool saved = fg_ir_raw_save(app->storage, event->ir.timings, event->ir.timings_count);
+        strlcpy(
+            ir->line2,
+            saved ? "Raw data saved to SD" :
+                    (event->ir.timings ? "RAW save failed" : "RAW buffer unavailable"),
+            sizeof(ir->line2));
+    }
     ir->count++;
     fg_history_add(app->storage, &app->model, FgKindIr, value, 0);
     fg_blink(app, ir->warning);
