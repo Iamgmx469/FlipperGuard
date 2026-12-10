@@ -29,6 +29,7 @@ struct FgRadio {
     bool rx_active;
     Storage* storage;
     FgModel* model;
+    FuriMutex* mutex;
     SubGhzEnvironment* environment;
     SubGhzReceiver* receiver;
     FgRadioRxContext rx;
@@ -114,9 +115,11 @@ static bool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDecoderBase* deco
         char frequency[12];
         fg_format_freq(frequency, sizeof(frequency), radio->current_frequency);
         snprintf(value, sizeof(value), "%.10s %s MHz", decoder->protocol->name, frequency);
+        furi_mutex_acquire(radio->mutex, FuriWaitForever);
         fg_history_add_subghz(
             radio->storage, radio->model, value, 0, path,
             decoder->protocol->name, radio->current_frequency);
+        furi_mutex_release(radio->mutex);
     } else if(opened) {
         storage_common_remove(radio->storage, path);
     }
@@ -132,12 +135,13 @@ static void fg_radio_decoded_callback(
     subghz_receiver_reset(receiver);
 }
 
-FgRadio* fg_radio_alloc(Storage* storage, FgModel* model) {
+FgRadio* fg_radio_alloc(Storage* storage, FgModel* model, FuriMutex* mutex) {
     FgRadio* radio = malloc(sizeof(FgRadio));
     furi_check(radio);
     memset(radio, 0, sizeof(FgRadio));
     radio->storage = storage;
     radio->model = model;
+    radio->mutex = mutex;
     radio->rx.stream = furi_stream_buffer_alloc(
         sizeof(LevelDuration) * 1024, sizeof(LevelDuration));
     radio->environment = subghz_environment_alloc();
