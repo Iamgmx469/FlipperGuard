@@ -136,11 +136,6 @@ static void fg_radio_sweep(FgApp* app) {
             model->strongest = i;
         }
         if(!channel->log_tick || now - channel->log_tick > furi_ms_to_ticks(FG_RELOG_MS)) {
-            char value[FG_VALUE_LEN];
-            char freq[12];
-            fg_format_freq(freq, sizeof(freq), fg_frequencies[i]);
-            snprintf(value, sizeof(value), "%s MHz", freq);
-            fg_history_add(app->storage, model, FgKindSubGhz, value, rssi[i]);
             channel->log_tick = now;
             detected = true;
         }
@@ -581,6 +576,14 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
         model->history_index = fg_step(model->history_index, key, model->history_count);
         if(key == InputKeyOk) fg_open(app, FgScreenHistoryDetail);
         break;
+    case FgScreenHistoryDetail:
+        if(key == InputKeyOk) {
+            const FgEntry* entry = &model->history[model->history_index];
+            bool sent = fg_radio_transmit_entry(app->radio, entry);
+            if(sent) fg_blink(app, false);
+            else if(entry->tx_supported) fg_blink(app, true);
+        }
+        break;
     case FgScreenHistoryClear:
         if(key == InputKeyOk) {
             fg_history_clear(app->storage, model);
@@ -627,7 +630,7 @@ static FgApp* fg_app_alloc(void) {
     app->queue = furi_message_queue_alloc(16, sizeof(FgEvent));
     app->notifications = furi_record_open(RECORD_NOTIFICATION);
     app->storage = furi_record_open(RECORD_STORAGE);
-    app->radio = fg_radio_alloc(app->storage);
+    app->radio = fg_radio_alloc(app->storage, &app->model);
 
     app->model.threshold = -70;
     app->model.strongest = FG_FREQ_COUNT;
