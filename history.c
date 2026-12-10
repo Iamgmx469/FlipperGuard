@@ -108,12 +108,12 @@ void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* v
         entry.time,
         sizeof(entry.time),
         "%04u-%02u-%02u %02u:%02u:%02u",
-        now.year,
-        now.month,
-        now.day,
-        now.hour,
-        now.minute,
-        now.second);
+        now.year % 10000U, /* the modulos prove to the compiler that it all fits */
+        now.month % 100U,
+        now.day % 100U,
+        now.hour % 100U,
+        now.minute % 100U,
+        now.second % 100U);
     strlcpy(entry.value, value, sizeof(entry.value));
     fg_history_push(model, &entry);
     model->sd_error = !fg_history_write(storage, &entry);
