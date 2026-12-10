@@ -6,7 +6,6 @@
 #include <lib/subghz/receiver.h>
 #include <lib/subghz/environment.h>
 #include <lib/subghz/subghz_protocol_registry.h>
-#include <lib/subghz/subghz_protocol_registry.h>
 #include <lib/subghz/protocols/base.h>
 #include <lib/subghz/transmitter.h>
 #include <lib/flipper_format/flipper_format.h>
@@ -208,18 +207,25 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
     subghz_receiver_reset(radio->receiver);
     subghz_devices_start_async_rx(radio->device, fg_radio_rx_callback, &radio->rx);
     radio->rx_active = true;
-    furi_delay_ms(FG_CAPTURE_MS);
-
+    /*
+     * Drain the edge stream while RX is running. Waiting for the whole capture
+     * window before decoding lets the stream buffer overflow on busy signals;
+     * the firmware's own Sub-GHz receiver follows this continuous-drain model.
+     */
+    uint32_t capture_started = furi_get_tick();
     LevelDuration item;
-    while(furi_stream_buffer_receive(
-              radio->rx.stream, &item, sizeof(item), 0) == sizeof(item)) {
-        if(level_duration_is_reset(item)) {
-            subghz_receiver_reset(radio->receiver);
-        } else {
-            subghz_receiver_decode(
-                radio->receiver,
-                level_duration_get_level(item),
-                level_duration_get_duration(item));
+    while(furi_get_tick() - capture_started < furi_ms_to_ticks(FG_CAPTURE_MS)) {
+        if(furi_stream_buffer_receive(
+               radio->rx.stream, &item, sizeof(item), furi_ms_to_ticks(2)) ==
+           sizeof(item)) {
+            if(level_duration_is_reset(item)) {
+                subghz_receiver_reset(radio->receiver);
+            } else {
+                subghz_receiver_decode(
+                    radio->receiver,
+                    level_duration_get_level(item),
+                    level_duration_get_duration(item));
+            }
         }
     }
     subghz_devices_stop_async_rx(radio->device);
