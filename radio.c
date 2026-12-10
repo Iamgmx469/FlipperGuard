@@ -52,16 +52,16 @@ static LevelDuration fg_radio_raw_tx_yield(void* context) {
 static bool fg_radio_raw_load(
     FlipperFormat* format, int32_t* samples, uint16_t capacity, uint16_t* loaded) {
     *loaded = 0;
-    Stream* stream = flipper_format_get_raw_stream(format);
     if(!flipper_format_rewind(format)) return false;
-    while(*loaded < capacity && !stream_eof(stream)) {
+    while(*loaded < capacity) {
         uint32_t line_count = 0;
+        /* get_value_count preserves the stream position; read_int32 advances it
+         * past this RAW_Data line, so the next pass finds the next occurrence. */
         if(!flipper_format_get_value_count(format, "RAW_Data", &line_count)) break;
         if(!line_count || line_count > (uint32_t)(capacity - *loaded)) return false;
         if(!flipper_format_read_int32(
                format, "RAW_Data", samples + *loaded, (uint16_t)line_count)) return false;
         *loaded += (uint16_t)line_count;
-        if(!stream_eof(stream) && !stream_seek(stream, 1, StreamOffsetFromCurrent)) return false;
     }
     return *loaded >= FG_RAW_MIN_SAMPLES;
 }
