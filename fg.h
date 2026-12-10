@@ -39,6 +39,10 @@ typedef struct {
     uint8_t kind;
     int16_t rssi; /* 0 = not applicable */
     char value[FG_VALUE_LEN];
+    char signal_path[96];
+    char protocol[24];
+    uint32_t frequency;
+    bool tx_supported;
 } FgEntry;
 
 typedef struct {
@@ -119,13 +123,14 @@ void fg_format_freq(char* out, size_t size, uint32_t hz);
 /* history.c */
 void fg_history_load(Storage* storage, FgModel* model);
 void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi);
+void fg_history_add_subghz(Storage* storage, FgModel* model, const char* value, int rssi, const char* path, const char* protocol, uint32_t frequency);
 /* Persist an unknown IR frame's raw timing data on the SD card. */
 bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count);
 void fg_history_clear(Storage* storage, FgModel* model);
 
 /* radio.c */
 typedef struct FgRadio FgRadio;
-FgRadio* fg_radio_alloc(Storage* storage);
+FgRadio* fg_radio_alloc(Storage* storage, FgModel* model);
 void fg_radio_free(FgRadio* radio);
 bool fg_radio_start(FgRadio* radio);
 void fg_radio_stop(FgRadio* radio);
@@ -134,6 +139,7 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency);
 bool fg_radio_external_connected(FgRadio* radio);
 bool fg_radio_can_transmit_last(FgRadio* radio);
 bool fg_radio_transmit_last(FgRadio* radio);
+bool fg_radio_transmit_entry(FgRadio* radio, const FgEntry* entry);
 
 /* diag.c */
 void fg_diag_run(FgDiag* diag, Storage* storage, FgRadio* radio);
