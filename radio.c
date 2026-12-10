@@ -429,19 +429,28 @@ static bool fg_radio_transmit_saved(
                 radio->device, FuriHalSubGhzPresetOok650Async, NULL);
             uint32_t actual = subghz_devices_set_frequency(radio->device, frequency);
             if(actual == frequency && furi_hal_subghz_is_tx_allowed(actual)) {
-                furi_hal_power_suppress_charge_enter();
-                if(subghz_devices_start_async_tx(
-                       radio->device, subghz_transmitter_yield, transmitter)) {
-                    uint32_t started = furi_get_tick();
-                    while(!subghz_devices_is_async_complete_tx(radio->device) &&
-                          furi_get_tick() - started < furi_ms_to_ticks(15000)) {
-                        furi_delay_ms(10);
+                /*
+                 * Match the firmware's normal Sub-GHz TX sequence:
+                 * load preset, tune, explicitly enter TX mode, then start
+                 * the asynchronous encoder. start_async_tx() only starts
+                 * the edge generator; it does not call set_tx() for us.
+                 */
+                if(subghz_devices_set_tx(radio->device)) {
+                    furi_hal_power_suppress_charge_enter();
+                    bool tx_started = subghz_devices_start_async_tx(
+                        radio->device, subghz_transmitter_yield, transmitter);
+                    if(tx_started) {
+                        uint32_t started = furi_get_tick();
+                        while(!subghz_devices_is_async_complete_tx(radio->device) &&
+                              furi_get_tick() - started < furi_ms_to_ticks(15000)) {
+                            furi_delay_ms(10);
+                        }
+                        sent = subghz_devices_is_async_complete_tx(radio->device);
+                        subghz_devices_stop_async_tx(radio->device);
+                        subghz_transmitter_stop(transmitter);
                     }
-                    sent = subghz_devices_is_async_complete_tx(radio->device);
-                    subghz_devices_stop_async_tx(radio->device);
-                    if(is_raw) subghz_transmitter_stop(transmitter);
+                    furi_hal_power_suppress_charge_exit();
                 }
-                furi_hal_power_suppress_charge_exit();
             }
         }
     }
