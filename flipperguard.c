@@ -35,7 +35,8 @@ typedef struct {
         struct {
             bool decoded;
             InfraredMessage message;
-            uint32_t timings;
+            uint32_t* timings;
+            size_t timings_count;
         } ir;
         NfcProtocol protocol;
     };
@@ -162,12 +163,20 @@ static void fg_ir_callback(void* context, InfraredWorkerSignal* signal) {
     if(event.ir.decoded) {
         event.ir.message = *infrared_worker_get_decoded_signal(signal);
     } else {
-        const uint32_t* timings;
-        size_t count;
+        const uint32_t* timings = NULL;
+        size_t count = 0;
         infrared_worker_get_raw_signal(signal, &timings, &count);
-        event.ir.timings = count;
+        if(count > 0 && count <= MAX_TIMINGS_AMOUNT) {
+            event.ir.timings = malloc(count * sizeof(uint32_t));
+            if(event.ir.timings) {
+                memcpy(event.ir.timings, timings, count * sizeof(uint32_t));
+                event.ir.timings_count = count;
+            }
+        }
     }
-    furi_message_queue_put(app->queue, &event, 0);
+    if(furi_message_queue_put(app->queue, &event, 0) != FuriStatusOk) {
+        free(event.ir.timings);
+    }
 }
 
 static void fg_ir_start(FgApp* app) {
@@ -197,11 +206,19 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
             value, sizeof(value), "%s A:%lX C:%lX", name, message->address, message->command);
     } else {
         /* Very short bursts are usually sunlight or lamp noise */
-        if(event->ir.timings < 10) return;
+        if(event->ir.timings_count < 10) return;
         strlcpy(ir->protocol, "RAW / unknown", sizeof(ir->protocol));
-        snprintf(ir->line1, sizeof(ir->line1), "%lu timings captured", event->ir.timings);
-        strlcpy(ir->line2, "Protocol not recognised", sizeof(ir->line2));
-        snprintf(value, sizeof(value), "RAW %lu timings", event->ir.timings);
+        snprintf(
+            ir->line1,
+            sizeof(ir->line1),
+            "%lu timings captured",
+            (unsigned long)event->ir.timings_count);
+        bool saved = fg_ir_raw_save(app->storage, event->ir.timings, event->ir.timings_count);
+        strlcpy(
+            ir->line2,
+            saved ? "Raw data saved to SD" : "RAW save failed",
+            sizeof(ir->line2));
+        snprintf(value, sizeof(value), "RAW %lu timings", (unsigned long)event->ir.timings_count);
     }
     ir->warning = !event->ir.decoded;
 
@@ -595,6 +612,10 @@ int32_t flipperguard_app(void* p) {
                 fg_nfc_detected(app, event.protocol);
             } else if(event.type == FgEventNfcRead) {
                 fg_nfc_read(app);
+            }
+            if(event.type == FgEventIr && !event.ir.decoded) {
+                free(event.ir.timings);
+                event.ir.timings = NULL;
             }
         }
         if(app->poller &&
