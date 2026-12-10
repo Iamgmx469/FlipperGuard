@@ -54,6 +54,8 @@ typedef struct {
     FgRadio* radio;
     FuriThread* tx_thread;
     FgEntry tx_entry;
+    volatile bool tx_done;
+    volatile bool tx_sent;
 
     InfraredWorker* ir;
     uint32_t ir_last_tick;
@@ -475,9 +477,9 @@ static void fg_nfc_read(FgApp* app) {
 static int32_t fg_subghz_tx_worker(void* context) {
     FgApp* app = context;
     FgEntry entry = app->tx_entry;
-    bool sent = fg_radio_transmit_entry(app->radio, &entry);
-    FgEvent event = {.type = FgEventSubGhzTxDone, .tx_sent = sent};
-    furi_message_queue_put(app->queue, &event, FuriWaitForever);
+    app->tx_sent = fg_radio_transmit_entry(app->radio, &entry);
+    /* Completion is polled by the UI thread; never block on a full input queue. */
+    app->tx_done = true;
     return 0;
 }
 
@@ -645,6 +647,8 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
                     furi_thread_set_stack_size(app->tx_thread, 8192);
                     furi_thread_set_context(app->tx_thread, app);
                     furi_thread_set_callback(app->tx_thread, fg_subghz_tx_worker);
+                    app->tx_done = false;
+                    app->tx_sent = false;
                     model->tx_in_progress = true;
                     furi_thread_start(app->tx_thread);
                 }
@@ -793,20 +797,22 @@ int32_t flipperguard_app(void* p) {
                 fg_nfc_detected(app, event.protocol);
             } else if(event.type == FgEventNfcRead) {
                 fg_nfc_read(app);
-            } else if(event.type == FgEventSubGhzTxDone) {
-                if(app->tx_thread) {
-                    furi_thread_join(app->tx_thread);
-                    furi_thread_free(app->tx_thread);
-                    app->tx_thread = NULL;
-                }
-                model->tx_in_progress = false;
-                if(event.tx_sent) fg_blink(app, false);
-                else fg_blink(app, true);
-            }
             if(event.type == FgEventIr && !event.ir.decoded) {
                 free(event.ir.timings);
                 event.ir.timings = NULL;
             }
+        }
+        if(app->tx_done) {
+            if(app->tx_thread) {
+                furi_thread_join(app->tx_thread);
+                furi_thread_free(app->tx_thread);
+                app->tx_thread = NULL;
+            }
+            bool sent = app->tx_sent;
+            app->tx_done = false;
+            model->tx_in_progress = false;
+            if(sent) fg_blink(app, false);
+            else fg_blink(app, true);
         }
         if(app->poller &&
            furi_get_tick() - app->nfc_started > furi_ms_to_ticks(FG_NFC_TIMEOUT_MS)) {
