@@ -26,6 +26,7 @@ typedef enum {
     FgEventIr,
     FgEventNfcDetected,
     FgEventNfcRead,
+    FgEventSubGhzTxDone,
 } FgEventType;
 
 typedef struct {
@@ -39,6 +40,7 @@ typedef struct {
             size_t timings_count;
         } ir;
         NfcProtocol protocol;
+        bool tx_sent;
     };
 } FgEvent;
 
@@ -50,6 +52,8 @@ typedef struct {
     NotificationApp* notifications;
     Storage* storage;
     FgRadio* radio;
+    FuriThread* tx_thread;
+    FgEntry tx_entry;
 
     InfraredWorker* ir;
     uint32_t ir_last_tick;
@@ -438,6 +442,17 @@ static void fg_nfc_read(FgApp* app) {
     fg_nfc_finish(app, compact);
 }
 
+/* Sub-GHz replay runs outside the UI event loop. The completion event is
+ * consumed by the app thread, which owns the model and thread lifecycle. */
+static int32_t fg_subghz_tx_worker(void* context) {
+    FgApp* app = context;
+    FgEntry entry = app->tx_entry;
+    bool sent = fg_radio_transmit_entry(app->radio, &entry);
+    FgEvent event = {.type = FgEventSubGhzTxDone, .tx_sent = sent};
+    furi_message_queue_put(app->queue, &event, FuriWaitForever);
+    return 0;
+}
+
 /* ---------- Navigation ---------- */
 
 static void fg_open(FgApp* app, FgScreen screen) {
@@ -513,6 +528,7 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
         }
         return true;
     }
+    if(model->tx_in_progress) return true;
     if(input->type != InputTypeShort && input->type != InputTypeRepeat) return true;
 
     if(key == InputKeyBack) {
@@ -594,16 +610,15 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
             FgEntry entry = model->history[model->history_index];
             bool sent = false;
             if(entry.kind == FgKindSubGhz) {
-                if(entry.tx_supported) {
+                if(entry.tx_supported && !app->tx_thread) {
+                    app->tx_entry = entry;
+                    app->tx_thread = furi_thread_alloc();
+                    furi_thread_set_name(app->tx_thread, "FG_SubGHz_TX");
+                    furi_thread_set_stack_size(app->tx_thread, 4096);
+                    furi_thread_set_context(app->tx_thread, app);
+                    furi_thread_set_callback(app->tx_thread, fg_subghz_tx_worker);
                     model->tx_in_progress = true;
-                    view_port_update(app->view_port);
-                    /* TX can take several seconds. Let the GUI draw while the
-                     * radio worker runs instead of holding the screen mutex. */
-                    furi_mutex_release(app->mutex);
-                    sent = fg_radio_transmit_entry(app->radio, &entry);
-                    furi_mutex_acquire(app->mutex, FuriWaitForever);
-                    model->tx_in_progress = false;
-                    if(!sent) fg_blink(app, true);
+                    furi_thread_start(app->tx_thread);
                 }
             } else if(entry.kind == FgKindIr && entry.ir_supported) {
                 fg_ir_stop(app);
@@ -702,6 +717,11 @@ static void fg_app_free(FgApp* app) {
     furi_record_close(RECORD_GUI); /* the one in fg_app_alloc */
     view_port_free(app->view_port);
 
+    if(app->tx_thread) {
+        furi_thread_join(app->tx_thread);
+        furi_thread_free(app->tx_thread);
+        app->tx_thread = NULL;
+    }
     fg_radio_free(app->radio);
     furi_record_close(RECORD_STORAGE);
     furi_record_close(RECORD_NOTIFICATION);
@@ -731,6 +751,15 @@ int32_t flipperguard_app(void* p) {
                 fg_nfc_detected(app, event.protocol);
             } else if(event.type == FgEventNfcRead) {
                 fg_nfc_read(app);
+            } else if(event.type == FgEventSubGhzTxDone) {
+                if(app->tx_thread) {
+                    furi_thread_join(app->tx_thread);
+                    furi_thread_free(app->tx_thread);
+                    app->tx_thread = NULL;
+                }
+                model->tx_in_progress = false;
+                if(event.tx_sent) fg_blink(app, false);
+                else fg_blink(app, true);
             }
             if(event.type == FgEventIr && !event.ir.decoded) {
                 free(event.ir.timings);
@@ -748,7 +777,7 @@ int32_t flipperguard_app(void* p) {
         view_port_update(app->view_port);
 
         bool radio_screen = model->screen == FgScreenRadar || model->screen == FgScreenScanner;
-        if(running && radio_screen && model->radio_ok) {
+        if(running && radio_screen && model->radio_ok && !model->tx_in_progress) {
             fg_radio_sweep(app);
         } else if(running && model->screen == FgScreenDiag && !model->diag.count) {
             furi_delay_ms(FG_TICK_MS); /* let "Checking..." appear */
