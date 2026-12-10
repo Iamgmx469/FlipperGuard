@@ -1,46 +1,148 @@
-/* Receive-only wrapper around the internal CC1101. Nothing here transmits. */
+/* Sub-GHz RSSI sweep and protocol-aware static-signal capture. */
 #include "fg.h"
+#include <string.h>
 #include <lib/subghz/devices/devices.h>
-#include <lib/subghz/devices/cc1101_int/cc1101_int_interconnect.h>
+#include <lib/subghz/receiver.h>
+#include <lib/subghz/environment.h>
+#include <lib/subghz/subghz_protocol_registry.h>
+#include <lib/subghz/protocols/protocol_items.h>
+#include <lib/subghz/protocols/base.h>
+#include <lib/flipper_format/flipper_format.h>
+#include <lib/toolbox/level_duration.h>
+#include <lib/toolbox/stream/stream.h>
 
 #define FG_SETTLE_MS 3
+#define FG_CAPTURE_MS 24
 #define FG_EXT_NAME  "cc1101_ext"
+#define FG_SUBGHZ_DIR EXT_PATH("subghz")
 
-const uint32_t fg_frequencies[FG_FREQ_COUNT] = {
-    300000000,
-    303875000,
-    310000000,
-    315000000,
-    318000000,
-    390000000,
-    418000000,
-    433075000,
-    433420000,
-    433920000,
-    434420000,
-    434775000,
-    438900000,
-    868350000,
-    868950000,
-    915000000,
-};
+typedef struct {
+    volatile bool overrun;
+    FuriStreamBuffer* stream;
+} FgRadioRxContext;
 
 struct FgRadio {
     const SubGhzDevice* device;
     bool active;
+    bool rx_active;
+    Storage* storage;
+    SubGhzEnvironment* environment;
+    SubGhzReceiver* receiver;
+    FgRadioRxContext rx;
+    uint32_t current_frequency;
+    uint32_t last_saved_frequency;
+    uint8_t last_saved_hash;
+    uint32_t last_saved_tick;
+    uint32_t save_index;
 };
 
-FgRadio* fg_radio_alloc(void) {
+const uint32_t fg_frequencies[FG_FREQ_COUNT] = {
+    300000000, 303875000, 310000000, 315000000,
+    318000000, 390000000, 418000000, 433075000,
+    433420000, 433920000, 434420000, 434775000,
+    438900000, 868350000, 868950000, 915000000,
+};
+
+static void fg_radio_rx_callback(bool level, uint32_t duration, void* context) {
+    FgRadioRxContext* rx = context;
+    LevelDuration item = level_duration_make(level, duration);
+    if(rx->overrun) {
+        rx->overrun = false;
+        item = level_duration_reset();
+    }
+    if(furi_stream_buffer_send(rx->stream, &item, sizeof(item), 0) != sizeof(item)) {
+        rx->overrun = true;
+    }
+}
+
+static bool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDecoderBase* decoder) {
+    if(subghz_protocol_decoder_base_get_type(decoder) != SubGhzProtocolTypeStatic) return false;
+
+    uint8_t hash = subghz_protocol_decoder_base_get_hash_data(decoder);
+    uint32_t now = furi_get_tick();
+    if(radio->last_saved_frequency == radio->current_frequency &&
+       radio->last_saved_hash == hash &&
+       now - radio->last_saved_tick < furi_ms_to_ticks(2000)) {
+        return false;
+    }
+
+    FuriString* description = furi_string_alloc();
+    subghz_protocol_decoder_base_get_string(decoder, description);
+
+    DateTime date_time;
+    furi_hal_rtc_get_datetime(&date_time);
+    char path[96];
+    bool opened = false;
+    FlipperFormat* format = flipper_format_file_alloc(radio->storage);
+    SubGhzRadioPreset preset = {
+        .name = furi_string_alloc_set("AM650"),
+        .frequency = radio->current_frequency,
+        .data = NULL,
+        .data_size = 0,
+    };
+
+    for(uint8_t attempt = 0; attempt < 8 && !opened; attempt++) {
+        snprintf(
+            path, sizeof(path),
+            FG_SUBGHZ_DIR "/FlipperGuard_%04u%02u%02u_%02u%02u%02u_%lu.sub",
+            date_time.year, date_time.month, date_time.day,
+            date_time.hour, date_time.minute, date_time.second,
+            (unsigned long)(radio->save_index + attempt));
+        opened = flipper_format_file_open_new(format, path);
+    }
+
+    bool saved = opened &&
+        subghz_protocol_decoder_base_serialize(decoder, format, &preset) == SubGhzProtocolStatusOk;
+    if(opened) flipper_format_file_close(format);
+    flipper_format_free(format);
+    furi_string_free(preset.name);
+    furi_string_free(description);
+
+    if(saved) {
+        radio->save_index++;
+        radio->last_saved_frequency = radio->current_frequency;
+        radio->last_saved_hash = hash;
+        radio->last_saved_tick = now;
+    } else if(opened) {
+        storage_common_remove(radio->storage, path);
+    }
+    return saved;
+}
+
+static void fg_radio_decoded_callback(
+    SubGhzReceiver* receiver,
+    SubGhzProtocolDecoderBase* decoder,
+    void* context) {
+    FgRadio* radio = context;
+    fg_radio_save_static(radio, decoder);
+    subghz_receiver_reset(receiver);
+}
+
+FgRadio* fg_radio_alloc(Storage* storage) {
     FgRadio* radio = malloc(sizeof(FgRadio));
+    furi_check(radio);
+    memset(radio, 0, sizeof(FgRadio));
+    radio->storage = storage;
+    radio->rx.stream = furi_stream_buffer_alloc(
+        sizeof(LevelDuration) * 1024, sizeof(LevelDuration));
+    radio->environment = subghz_environment_alloc();
+    subghz_environment_set_protocol_registry(
+        radio->environment, &subghz_protocol_registry);
+    radio->receiver = subghz_receiver_alloc_init(radio->environment);
+    subghz_receiver_set_filter(radio->receiver, SubGhzProtocolFlag_Decodable);
+    subghz_receiver_set_rx_callback(
+        radio->receiver, fg_radio_decoded_callback, radio);
     subghz_devices_init();
     radio->device = subghz_devices_get_by_name(SUBGHZ_DEVICE_CC1101_INT_NAME);
-    radio->active = false;
     return radio;
 }
 
 void fg_radio_free(FgRadio* radio) {
     fg_radio_stop(radio);
     subghz_devices_deinit();
+    subghz_receiver_free(radio->receiver);
+    subghz_environment_free(radio->environment);
+    furi_stream_buffer_free(radio->rx.stream);
     free(radio);
 }
 
@@ -51,11 +153,16 @@ bool fg_radio_start(FgRadio* radio) {
     subghz_devices_idle(radio->device);
     subghz_devices_load_preset(radio->device, FuriHalSubGhzPresetOok650Async, NULL);
     radio->active = true;
+    storage_common_mkdir(radio->storage, FG_SUBGHZ_DIR);
     return true;
 }
 
 void fg_radio_stop(FgRadio* radio) {
     if(!radio->active) return;
+    if(radio->rx_active) {
+        subghz_devices_stop_async_rx(radio->device);
+        radio->rx_active = false;
+    }
     subghz_devices_idle(radio->device);
     subghz_devices_sleep(radio->device);
     subghz_devices_end(radio->device);
@@ -68,11 +175,37 @@ bool fg_radio_valid(FgRadio* radio, uint32_t frequency) {
 
 int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
     furi_check(radio->active);
+    if(radio->rx_active) {
+        subghz_devices_stop_async_rx(radio->device);
+        radio->rx_active = false;
+    }
     subghz_devices_idle(radio->device);
-    subghz_devices_set_frequency(radio->device, frequency);
+    radio->current_frequency = subghz_devices_set_frequency(radio->device, frequency);
     subghz_devices_set_rx(radio->device);
     furi_delay_ms(FG_SETTLE_MS);
-    return (int)subghz_devices_get_rssi(radio->device);
+    int rssi = (int)subghz_devices_get_rssi(radio->device);
+
+    radio->rx.overrun = false;
+    subghz_receiver_reset(radio->receiver);
+    subghz_devices_start_async_rx(radio->device, fg_radio_rx_callback, &radio->rx);
+    radio->rx_active = true;
+    furi_delay_ms(FG_CAPTURE_MS);
+
+    LevelDuration item;
+    while(furi_stream_buffer_receive(
+              radio->rx.stream, &item, sizeof(item), 0) == sizeof(item)) {
+        if(level_duration_is_reset(item)) {
+            subghz_receiver_reset(radio->receiver);
+        } else {
+            subghz_receiver_decode(
+                radio->receiver,
+                level_duration_get_level(item),
+                level_duration_get_duration(item));
+        }
+    }
+    subghz_devices_stop_async_rx(radio->device);
+    radio->rx_active = false;
+    return rssi;
 }
 
 /* Briefly powers the 5V pin to see whether an external CC1101 module answers. */
