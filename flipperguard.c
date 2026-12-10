@@ -236,6 +236,7 @@ static void fg_ir_handle(FgApp* app, const FgEvent* event) {
         app->ir_last_decoded = false;
         app->ir_last_valid = true;
     }
+    ir->can_send = app->ir_last_valid;
     char value[FG_VALUE_LEN];
     if(event->ir.decoded) {
         const InfraredMessage* message = &event->ir.message;
