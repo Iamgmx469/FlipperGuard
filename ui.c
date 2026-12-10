@@ -370,8 +370,9 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
     canvas_draw_str(canvas, 3, 35, entry->value);
     if(entry->kind == FgKindSubGhz) {
         if(entry->protocol[0]) {
-            snprintf(text, sizeof(text), "%.10s %.2fMHz", entry->protocol,
-                     (double)entry->frequency / 1000000.0);
+            char frequency[12];
+            fg_format_freq(frequency, sizeof(frequency), entry->frequency);
+            snprintf(text, sizeof(text), "%.10s %sMHz", entry->protocol, frequency);
             canvas_draw_str(canvas, 3, 47, text);
         } else {
             canvas_draw_str(canvas, 3, 47, "Legacy capture");
@@ -379,7 +380,9 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
         canvas_draw_str(canvas, 3, 62,
                         entry->tx_supported ? "OK: Transmit" : "TX unavailable");
     } else if(entry->kind == FgKindIr) {
-        canvas_draw_str(canvas, 3, 62, "IR replay not linked yet");
+        canvas_draw_str(canvas, 3, 47, entry->protocol);
+        canvas_draw_str(canvas, 3, 62,
+                        entry->ir_supported ? "OK: Transmit" : "Capture only");
     } else {
         canvas_draw_str(canvas, 3, 62, "NFC: read only");
     }
