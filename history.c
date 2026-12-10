@@ -6,7 +6,7 @@
 #define FG_LOG_PATH     APP_DATA_PATH("history.csv")
 #define FG_LOG_OLD_PATH APP_DATA_PATH("history_old.csv")
 #define FG_LOG_MAX_SIZE (64 * 1024)
-#define FG_LOG_HEADER   "timestamp,type,value,rssi_dbm,signal_path,protocol,frequency\n"
+#define FG_LOG_HEADER   "timestamp,type,value,rssi_dbm,signal_path,protocol,frequency,ir_protocol,ir_address,ir_command\n"
 
 static const char* const fg_kind_names[] = {"SUB", "IR", "NFC"};
 
@@ -49,7 +49,26 @@ static void fg_history_parse(FgModel* model, char* line) {
             if(frequency) *frequency++ = '\0';
             strlcpy(entry.signal_path, path, sizeof(entry.signal_path));
             strlcpy(entry.protocol, protocol, sizeof(entry.protocol));
-            if(frequency) entry.frequency = strtoul(frequency, NULL, 10);
+            if(frequency) {
+                char* ir_protocol = strchr(frequency, ',');
+                if(ir_protocol) *ir_protocol++ = '\0';
+                entry.frequency = strtoul(frequency, NULL, 10);
+                if(ir_protocol) {
+                    char* ir_address = strchr(ir_protocol, ',');
+                    if(ir_address) *ir_address++ = '\0';
+                    entry.ir_protocol = strtoul(ir_protocol, NULL, 10);
+                    if(ir_address) {
+                        char* ir_command = strchr(ir_address, ',');
+                        if(ir_command) *ir_command++ = '\0';
+                        entry.ir_address = strtoul(ir_address, NULL, 16);
+                        if(ir_command) {
+                            entry.ir_command = strtoul(ir_command, NULL, 16);
+                            entry.ir_supported = entry.kind == FgKindIr &&
+                                                 entry.ir_protocol != 0;
+                        }
+                    }
+                }
+            }
             entry.tx_supported = entry.kind == FgKindSubGhz &&
                                  strcmp(entry.protocol, "Princeton") == 0 &&
                                  entry.frequency != 0;
@@ -96,16 +115,22 @@ static bool fg_history_write(Storage* storage, const FgEntry* entry) {
                 return false;
             }
         }
-        char line[80];
+        char line[240];
         if(size == 0) storage_file_write(file, FG_LOG_HEADER, strlen(FG_LOG_HEADER));
         int length = snprintf(
             line,
             sizeof(line),
-            "%s,%s,%s,%d\n",
+            "%s,%s,%s,%d,%s,%s,%lu,%lu,%lX,%lX\n",
             entry->time,
             fg_kind_names[entry->kind],
             entry->value,
-            entry->rssi);
+            entry->rssi,
+            entry->signal_path,
+            entry->protocol,
+            (unsigned long)entry->frequency,
+            (unsigned long)entry->ir_protocol,
+            (unsigned long)entry->ir_address,
+            (unsigned long)entry->ir_command);
         ok = storage_file_write(file, line, length) == (size_t)length;
     }
     storage_file_close(file);
@@ -149,6 +174,19 @@ void fg_history_add_subghz(
     strlcpy(entry.signal_path, path, sizeof(entry.signal_path));
     strlcpy(entry.protocol, protocol, sizeof(entry.protocol));
     entry.tx_supported = strcmp(protocol, "Princeton") == 0 && frequency != 0;
+    fg_history_add_entry(storage, model, &entry);
+}
+
+void fg_history_add_ir(
+    Storage* storage, FgModel* model, const char* value,
+    uint32_t protocol, uint32_t address, uint32_t command) {
+    FgEntry entry = {0};
+    entry.kind = FgKindIr;
+    entry.ir_protocol = protocol;
+    entry.ir_address = address;
+    entry.ir_command = command;
+    entry.ir_supported = protocol != 0;
+    strlcpy(entry.value, value, sizeof(entry.value));
     fg_history_add_entry(storage, model, &entry);
 }
 
