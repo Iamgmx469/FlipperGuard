@@ -63,8 +63,7 @@ static void fg_history_parse(FgModel* model, char* line) {
                         entry.ir_address = strtoul(ir_address, NULL, 16);
                         if(ir_command) {
                             entry.ir_command = strtoul(ir_command, NULL, 16);
-                            entry.ir_supported = entry.kind == FgKindIr &&
-                                                 entry.ir_protocol != 0;
+                            entry.ir_supported = entry.kind == FgKindIr && entry.protocol[0] != 0;
                         }
                     }
                 }
@@ -178,14 +177,15 @@ void fg_history_add_subghz(
 }
 
 void fg_history_add_ir(
-    Storage* storage, FgModel* model, const char* value,
+    Storage* storage, FgModel* model, const char* value, const char* protocol_name,
     uint32_t protocol, uint32_t address, uint32_t command) {
     FgEntry entry = {0};
     entry.kind = FgKindIr;
     entry.ir_protocol = protocol;
     entry.ir_address = address;
     entry.ir_command = command;
-    entry.ir_supported = protocol != 0;
+    entry.ir_supported = true;
+    strlcpy(entry.protocol, protocol_name, sizeof(entry.protocol));
     strlcpy(entry.value, value, sizeof(entry.value));
     fg_history_add_entry(storage, model, &entry);
 }
