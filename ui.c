@@ -303,7 +303,7 @@ static void fg_draw_ir(Canvas* canvas, const FgModel* model) {
     canvas_draw_str(canvas, 3, 44, model->ir.line2);
     snprintf(text, sizeof(text), "Logged: %lu", model->ir.count);
     canvas_draw_str(canvas, 3, 62, text);
-    canvas_draw_str(canvas, 92, 62, "Tips >");
+    canvas_draw_str(canvas, 3, 62, model->ir.can_send ? "OK: Send  >: Tips" : ">: Tips");
     if(model->ir.warning) fg_warning(canvas, 112, 16, model->tick);
 }
 
