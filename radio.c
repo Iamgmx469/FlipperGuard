@@ -14,7 +14,7 @@
 #include <lib/toolbox/stream/stream.h>
 
 #define FG_SETTLE_MS 3
-#define FG_CAPTURE_MS 24
+#define FG_CAPTURE_MS 120
 #define FG_EXT_NAME  "cc1101_ext"
 #define FG_SUBGHZ_DIR EXT_PATH("subghz")
 
