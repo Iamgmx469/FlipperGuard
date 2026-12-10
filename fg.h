@@ -50,6 +50,7 @@ typedef struct {
     uint32_t ir_address;
     uint32_t ir_command;
     bool ir_supported;
+    bool tx_in_progress;
 } FgEntry;
 
 typedef struct {
