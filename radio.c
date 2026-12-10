@@ -7,6 +7,7 @@
 #include <lib/subghz/environment.h>
 #include <lib/subghz/subghz_protocol_registry.h>
 #include <lib/subghz/protocols/base.h>
+#include <limits.h>
 #include <lib/subghz/transmitter.h>
 #include <lib/flipper_format/flipper_format.h>
 #include <lib/toolbox/level_duration.h>
@@ -14,12 +15,18 @@
 
 #define FG_SETTLE_MS 3
 #define FG_CAPTURE_MS 120
+#define FG_RAW_MAX_SAMPLES 512
+#define FG_RAW_MIN_SAMPLES 24
+#define FG_RAW_MIN_RSSI (-82)
 #define FG_EXT_NAME  "cc1101_ext"
 #define FG_SUBGHZ_DIR EXT_PATH("subghz")
 
 typedef struct {
     volatile bool overrun;
     FuriStreamBuffer* stream;
+    int32_t raw_data[FG_RAW_MAX_SAMPLES];
+    uint16_t raw_count;
+    bool raw_overflow;
 } FgRadioRxContext;
 
 struct FgRadio {
@@ -58,6 +65,97 @@ static void fg_radio_rx_callback(bool level, uint32_t duration, void* context) {
     if(furi_stream_buffer_send(rx->stream, &item, sizeof(item), 0) != sizeof(item)) {
         rx->overrun = true;
     }
+}
+
+
+static void fg_radio_raw_append(FgRadio* radio, LevelDuration item) {
+    if(level_duration_is_reset(item) || radio->rx.raw_overflow) return;
+    bool level = level_duration_get_level(item);
+    uint32_t duration = level_duration_get_duration(item);
+    if(!duration) return;
+    if(!radio->rx.raw_count && !level) return;
+    int32_t signed_duration = level ? (int32_t)MIN(duration, INT32_MAX) :
+                                      -(int32_t)MIN(duration, INT32_MAX);
+    if(radio->rx.raw_count &&
+       ((radio->rx.raw_data[radio->rx.raw_count - 1] > 0) == level)) {
+        int64_t merged = (int64_t)radio->rx.raw_data[radio->rx.raw_count - 1] +
+                         signed_duration;
+        if(merged > INT32_MAX || merged < INT32_MIN) {
+            radio->rx.raw_overflow = true;
+        } else {
+            radio->rx.raw_data[radio->rx.raw_count - 1] = (int32_t)merged;
+        }
+        return;
+    }
+    if(radio->rx.raw_count >= FG_RAW_MAX_SAMPLES) {
+        radio->rx.raw_overflow = true;
+        return;
+    }
+    radio->rx.raw_data[radio->rx.raw_count++] = signed_duration;
+}
+
+static bool fg_radio_save_raw(FgRadio* radio, int rssi) {
+    if(rssi < FG_RAW_MIN_RSSI || radio->rx.raw_overflow ||
+       radio->rx.raw_count < FG_RAW_MIN_SAMPLES) return false;
+    uint8_t hash = 0;
+    for(uint16_t i = 0; i < radio->rx.raw_count; i++) {
+        uint32_t value = (uint32_t)radio->rx.raw_data[i];
+        hash = (uint8_t)((hash * 33U) ^ value ^ (value >> 8) ^ (value >> 16));
+    }
+    uint32_t now = furi_get_tick();
+    if(radio->last_saved_frequency == radio->current_frequency &&
+       radio->last_saved_hash == hash &&
+       now - radio->last_saved_tick < furi_ms_to_ticks(2000)) return false;
+
+    DateTime date_time;
+    furi_hal_rtc_get_datetime(&date_time);
+    char path[96];
+    bool opened = false;
+    FlipperFormat* format = flipper_format_file_alloc(radio->storage);
+    uint32_t version = 1;
+    uint32_t frequency = radio->current_frequency;
+    uint16_t offset = 0;
+    for(uint8_t attempt = 0; attempt < 8 && !opened; attempt++) {
+        snprintf(path, sizeof(path),
+            FG_SUBGHZ_DIR "/FlipperGuard_RAW_%04u%02u%02u_%02u%02u%02u_%lu.sub",
+            date_time.year, date_time.month, date_time.day,
+            date_time.hour, date_time.minute, date_time.second,
+            (unsigned long)(radio->save_index + attempt));
+        opened = flipper_format_file_open_new(format, path);
+    }
+    bool saved = opened &&
+        flipper_format_write_header_cstr(format, "Flipper SubGhz RAW File", version) &&
+        flipper_format_write_uint32(format, "Frequency", &frequency, 1) &&
+        flipper_format_write_string_cstr(
+            format, "Preset", "FuriHalSubGhzPresetOok650Async") &&
+        flipper_format_write_string_cstr(format, "Protocol", "RAW");
+    while(saved && offset < radio->rx.raw_count) {
+        uint16_t count = MIN((uint16_t)512, radio->rx.raw_count - offset);
+        saved = flipper_format_write_int32(
+            format, "RAW_Data", &radio->rx.raw_data[offset], count);
+        offset += count;
+    }
+    if(opened) flipper_format_file_close(format);
+    flipper_format_free(format);
+    if(saved) {
+        char value[FG_VALUE_LEN];
+        char frequency_text[12];
+        fg_format_freq(frequency_text, sizeof(frequency_text), frequency);
+        snprintf(value, sizeof(value), "RAW %s MHz", frequency_text);
+        radio->save_index++;
+        radio->last_saved_frequency = frequency;
+        radio->last_saved_hash = hash;
+        radio->last_saved_tick = now;
+        strlcpy(radio->last_saved_path, path, sizeof(radio->last_saved_path));
+        strlcpy(radio->last_saved_protocol, "RAW", sizeof(radio->last_saved_protocol));
+        furi_mutex_acquire(radio->mutex, FuriWaitForever);
+        fg_history_add_subghz(
+            radio->storage, radio->model, value, rssi, path, "RAW", frequency);
+        furi_mutex_release(radio->mutex);
+    } else if(opened) {
+        storage_common_remove(radio->storage, path);
+    }
+    return saved;
 }
 
 static bool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDecoderBase* decoder) {
@@ -204,6 +302,8 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
     int rssi = (int)subghz_devices_get_rssi(radio->device);
 
     radio->rx.overrun = false;
+    radio->rx.raw_count = 0;
+    radio->rx.raw_overflow = false;
     subghz_receiver_reset(radio->receiver);
     subghz_devices_start_async_rx(radio->device, fg_radio_rx_callback, &radio->rx);
     radio->rx_active = true;
@@ -221,6 +321,7 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
             if(level_duration_is_reset(item)) {
                 subghz_receiver_reset(radio->receiver);
             } else {
+                fg_radio_raw_append(radio, item);
                 subghz_receiver_decode(
                     radio->receiver,
                     level_duration_get_level(item),
@@ -230,6 +331,7 @@ int fg_radio_measure(FgRadio* radio, uint32_t frequency) {
     }
     subghz_devices_stop_async_rx(radio->device);
     radio->rx_active = false;
+    fg_radio_save_raw(radio, rssi);
     return rssi;
 }
 
