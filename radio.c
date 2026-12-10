@@ -2,6 +2,7 @@
 #include "fg.h"
 #include <string.h>
 #include <lib/subghz/devices/devices.h>
+#include <lib/subghz/devices/cc1101_int/cc1101_int_interconnect.h>
 #include <lib/subghz/receiver.h>
 #include <lib/subghz/environment.h>
 #include <lib/subghz/subghz_protocol_registry.h>
