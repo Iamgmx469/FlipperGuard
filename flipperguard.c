@@ -581,7 +581,13 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
     case FgScreenHistory:
         if(!model->history_count) break;
         model->history_index = fg_step(model->history_index, key, model->history_count);
-        if(key == InputKeyOk) fg_open(app, FgScreenHistoryDetail);
+        if(key == InputKeyOk) {
+            FgEntry* entry = &model->history[model->history_index];
+            if(entry->kind == FgKindSubGhz && strcmp(entry->protocol, "RAW") == 0) {
+                fg_history_read_raw_info(app->storage, entry);
+            }
+            fg_open(app, FgScreenHistoryDetail);
+        }
         break;
     case FgScreenHistoryDetail:
         if(key == InputKeyOk) {
