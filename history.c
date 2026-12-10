@@ -6,7 +6,7 @@
 #define FG_LOG_PATH     APP_DATA_PATH("history.csv")
 #define FG_LOG_OLD_PATH APP_DATA_PATH("history_old.csv")
 #define FG_LOG_MAX_SIZE (64 * 1024)
-#define FG_LOG_HEADER   "timestamp,type,value,rssi_dbm\n"
+#define FG_LOG_HEADER   "timestamp,type,value,rssi_dbm,signal_path,protocol,frequency\n"
 
 static const char* const fg_kind_names[] = {"SUB", "IR", "NFC"};
 
@@ -18,7 +18,7 @@ static void fg_history_push(FgModel* model, const FgEntry* entry) {
     model->history_count = keep + 1;
 }
 
-/* Parses one "time,type,value,rssi" line in place. Values never contain commas. */
+/* Parses legacy four-column rows and extended rows with saved-signal metadata. */
 static void fg_history_parse(FgModel* model, char* line) {
     char* kind = strchr(line, ',');
     if(!kind) return;
@@ -39,6 +39,22 @@ static void fg_history_parse(FgModel* model, char* line) {
     entry.rssi = atoi(rssi);
     strlcpy(entry.time, line, sizeof(entry.time));
     strlcpy(entry.value, value, sizeof(entry.value));
+    char* path = strchr(rssi, ',');
+    if(path) {
+        *path++ = '\0';
+        char* protocol = strchr(path, ',');
+        if(protocol) {
+            *protocol++ = '\0';
+            char* frequency = strchr(protocol, ',');
+            if(frequency) *frequency++ = '\0';
+            strlcpy(entry.signal_path, path, sizeof(entry.signal_path));
+            strlcpy(entry.protocol, protocol, sizeof(entry.protocol));
+            if(frequency) entry.frequency = strtoul(frequency, NULL, 10);
+            entry.tx_supported = entry.kind == FgKindSubGhz &&
+                                 strcmp(entry.protocol, "Princeton") == 0 &&
+                                 entry.frequency != 0;
+        }
+    }
     fg_history_push(model, &entry);
 }
 
@@ -46,7 +62,7 @@ void fg_history_load(Storage* storage, FgModel* model) {
     File* file = storage_file_alloc(storage);
     if(storage_file_open(file, FG_LOG_PATH, FSAM_READ, FSOM_OPEN_EXISTING)) {
         char chunk[64];
-        char line[80];
+        char line[240];
         size_t length = 0;
         size_t got;
         while((got = storage_file_read(file, chunk, sizeof(chunk))) > 0) {
@@ -97,26 +113,43 @@ static bool fg_history_write(Storage* storage, const FgEntry* entry) {
     return ok;
 }
 
-void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi) {
+static void fg_history_add_entry(Storage* storage, FgModel* model, FgEntry* entry) {
     DateTime now;
     furi_hal_rtc_get_datetime(&now);
-
-    FgEntry entry = {0};
-    entry.kind = kind;
-    entry.rssi = rssi;
     snprintf(
-        entry.time,
-        sizeof(entry.time),
+        entry->time,
+        sizeof(entry->time),
         "%04u-%02u-%02u %02u:%02u:%02u",
-        now.year % 10000U, /* the modulos prove to the compiler that it all fits */
+        now.year % 10000U,
         now.month % 100U,
         now.day % 100U,
         now.hour % 100U,
         now.minute % 100U,
         now.second % 100U);
+    fg_history_push(model, entry);
+    model->sd_error = !fg_history_write(storage, entry);
+}
+
+void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* value, int rssi) {
+    FgEntry entry = {0};
+    entry.kind = kind;
+    entry.rssi = rssi;
     strlcpy(entry.value, value, sizeof(entry.value));
-    fg_history_push(model, &entry);
-    model->sd_error = !fg_history_write(storage, &entry);
+    fg_history_add_entry(storage, model, &entry);
+}
+
+void fg_history_add_subghz(
+    Storage* storage, FgModel* model, const char* value, int rssi,
+    const char* path, const char* protocol, uint32_t frequency) {
+    FgEntry entry = {0};
+    entry.kind = FgKindSubGhz;
+    entry.rssi = rssi;
+    entry.frequency = frequency;
+    strlcpy(entry.value, value, sizeof(entry.value));
+    strlcpy(entry.signal_path, path, sizeof(entry.signal_path));
+    strlcpy(entry.protocol, protocol, sizeof(entry.protocol));
+    entry.tx_supported = strcmp(protocol, "Princeton") == 0 && frequency != 0;
+    fg_history_add_entry(storage, model, &entry);
 }
 
 
