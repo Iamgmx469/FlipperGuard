@@ -57,9 +57,9 @@ static void fg_history_parse(FgModel* model, char* line) {
         ((entry.protocol[0] != 0 && strcmp(entry.protocol, "RAW") != 0) ||
          (entry.ir_raw_path[0] && entry.ir_frequency >= 10000 &&
           entry.ir_duty_percent > 0 && entry.ir_duty_percent <= 100));
-    entry.tx_supported = entry.kind == FgKindSubGhz &&
-        (strcmp(entry.protocol, "Princeton") == 0 ||
-         strcmp(entry.protocol, "RAW") == 0) && entry.frequency != 0;
+    entry.tx_supported = entry.kind == FgKindSubGhz && entry.signal_path[0] &&
+        entry.protocol[0] && strcmp(entry.protocol, "RAW_LOCKED") != 0 &&
+        entry.frequency != 0;
     fg_history_push(model, &entry);
 }
 
@@ -162,8 +162,8 @@ void fg_history_add_subghz(
     strlcpy(entry.value, value, sizeof(entry.value));
     strlcpy(entry.signal_path, path, sizeof(entry.signal_path));
     strlcpy(entry.protocol, protocol, sizeof(entry.protocol));
-    entry.tx_supported = (strcmp(protocol, "Princeton") == 0 ||
-                         strcmp(protocol, "RAW") == 0) && frequency != 0;
+    entry.tx_supported = path && path[0] && protocol && protocol[0] &&
+        strcmp(protocol, "RAW_LOCKED") != 0 && frequency != 0;
     fg_history_add_entry(storage, model, &entry);
 }
 
