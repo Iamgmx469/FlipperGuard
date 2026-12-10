@@ -392,8 +392,9 @@ static void fg_draw_history_detail(Canvas* canvas, const FgModel* model) {
             canvas_draw_str(canvas, 3, 55, text);
         }
         canvas_draw_str(canvas, 3, 63,
-            strcmp(entry->protocol, "RAW_LOCKED") == 0 ? "Dynamic: replay blocked" :
-            (entry->tx_supported ? "OK: Replay" : "TX unavailable"));
+            model->tx_in_progress ? "Transmitting..." :
+            (strcmp(entry->protocol, "RAW_LOCKED") == 0 ? "Dynamic: replay blocked" :
+             (entry->tx_supported ? "OK: Replay" : "TX unavailable")));
     } else if(entry->kind == FgKindIr) {
         canvas_draw_str(canvas, 3, 44, entry->protocol);
         canvas_draw_str(canvas, 3, 63,
