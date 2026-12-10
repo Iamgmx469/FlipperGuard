@@ -70,9 +70,10 @@ static const char* const tip_law[] = {
     "Only scan tags and systems",
     "you own or have permission",
     "to test.",
-    "This app is receive-only on",
-    "Sub-GHz and IR, and reads",
-    "only public NFC info.",
+    "IR sends decoded commands.",
+    "Sub-GHz is receive-only.",
+    "NFC reads public tag info.",
+    "Use only with permission.",
     "History is saved to your SD",
     "card, so guard it.",
 };
