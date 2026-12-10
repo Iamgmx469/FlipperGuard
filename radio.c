@@ -63,7 +63,20 @@ static bool fg_radio_raw_load(
                format, "RAW_Data", samples + *loaded, (uint16_t)line_count)) return false;
         *loaded += (uint16_t)line_count;
     }
-    return *loaded >= FG_RAW_MIN_SAMPLES;
+    if(*loaded < FG_RAW_MIN_SAMPLES) return false;
+
+    /* The HAL encodes durations in a 30-bit field and expects alternating
+     * edges. Reject malformed files before they reach the DMA callback. */
+    const uint32_t max_duration = (1U << 30) - 1U;
+    for(uint16_t i = 0; i < *loaded; i++) {
+        int32_t sample = samples[i];
+        if(sample == 0) return false;
+        uint32_t duration = sample < 0 ?
+            (uint32_t)(-(int64_t)sample) : (uint32_t)sample;
+        if(duration > max_duration) return false;
+        if(i > 0 && ((samples[i - 1] > 0) == (sample > 0))) return false;
+    }
+    return samples[0] > 0;
 }
 
 struct FgRadio {
