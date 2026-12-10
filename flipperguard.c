@@ -145,6 +145,7 @@ static void fg_radio_sweep(FgApp* app) {
             detected = true;
         }
     }
+    model->subghz_can_send = fg_radio_can_transmit_last(app->radio);
     furi_mutex_release(app->mutex);
     if(detected) fg_blink(app, false);
 }
@@ -499,6 +500,15 @@ static bool fg_input(FgApp* app, const InputEvent* input) {
 
     if(model->screen == FgScreenHistory && key == InputKeyOk && input->type == InputTypeLong) {
         if(model->history_count) fg_open(app, FgScreenHistoryClear);
+        return true;
+    }
+    if(model->screen == FgScreenScanner && key == InputKeyOk &&
+       input->type == InputTypeLong) {
+        if(model->subghz_can_send) {
+            bool sent = fg_radio_transmit_last(app->radio);
+            model->subghz_can_send = false;
+            if(sent) fg_blink(app, false);
+        }
         return true;
     }
     if(input->type != InputTypeShort && input->type != InputTypeRepeat) return true;
