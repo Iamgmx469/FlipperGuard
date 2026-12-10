@@ -50,6 +50,9 @@ typedef struct {
     uint32_t ir_address;
     uint32_t ir_command;
     bool ir_supported;
+    char ir_raw_path[96];
+    uint32_t ir_frequency;
+    uint8_t ir_duty_percent;
 } FgEntry;
 
 typedef struct {
@@ -135,7 +138,9 @@ void fg_history_add(Storage* storage, FgModel* model, FgKind kind, const char* v
 void fg_history_add_subghz(Storage* storage, FgModel* model, const char* value, int rssi, const char* path, const char* protocol, uint32_t frequency);
 void fg_history_add_ir(Storage* storage, FgModel* model, const char* value, const char* protocol_name, uint32_t protocol, uint32_t address, uint32_t command);
 /* Persist an unknown IR frame's raw timing data on the SD card. */
-bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count);
+bool fg_ir_raw_save(Storage* storage, const uint32_t* timings, size_t count, char* path, size_t path_size);
+bool fg_ir_raw_load(Storage* storage, const FgEntry* entry, uint32_t* timings, size_t capacity, size_t* count);
+void fg_history_add_ir_raw(Storage* storage, FgModel* model, const char* value, const char* path, uint32_t frequency, uint8_t duty_percent);
 void fg_history_clear(Storage* storage, FgModel* model);
 
 /* radio.c */
