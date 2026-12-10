@@ -74,8 +74,8 @@ static void fg_radio_raw_append(FgRadio* radio, LevelDuration item) {
     uint32_t duration = level_duration_get_duration(item);
     if(!duration) return;
     if(!radio->rx.raw_count && !level) return;
-    int32_t signed_duration = level ? (int32_t)MIN(duration, INT32_MAX) :
-                                      -(int32_t)MIN(duration, INT32_MAX);
+    int32_t magnitude = duration > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)duration;
+    int32_t signed_duration = level ? magnitude : -magnitude;
     if(radio->rx.raw_count &&
        ((radio->rx.raw_data[radio->rx.raw_count - 1] > 0) == level)) {
         int64_t merged = (int64_t)radio->rx.raw_data[radio->rx.raw_count - 1] +
