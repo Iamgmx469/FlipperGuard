@@ -15,7 +15,7 @@
 
 #define FG_SETTLE_MS 3
 #define FG_CAPTURE_MS 120
-#define FG_RAW_MAX_SAMPLES 512
+#define FG_RAW_MAX_SAMPLES 2048
 #define FG_RAW_MIN_SAMPLES 24
 #define FG_RAW_MIN_RSSI (-82)
 #define FG_EXT_NAME  "cc1101_ext"
